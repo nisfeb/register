@@ -118,8 +118,8 @@ The page images use the same numbers, scaled.
 
 ## The ship
 
-- `on-load` adds `[%fall %| /sigs empty-dir:loader]` and lays the PDF and its two page images with `%over`. The PDF's sha-256 is computed at load and served in `/api/status` as `waiver_pdf`.
-- `GET /api/reg/<rid>/sign?t=` answers the party, who has signed, and the sign link when `t` is the manage token.
+- `on-load` adds `[%fall %| /sigs empty-dir:loader]` and lays the PDF and its two page images with `%over`. The PDF's sha-256 comes back as `doc` in the signing page's answer below, and every signature must carry it.
+- `GET /api/reg/<rid>/waivers?t=` answers the party, who has signed, and the sign link when `t` is the manage token.
 - `POST /api/reg/<rid>/sign-person?t=` takes `{first, last, role, signer, mark, doc, consent}`. It refuses:
   - a name not in the party (404)
   - a role that does not fit the person (400)
