@@ -107,6 +107,7 @@ days_today
 L=/tmp/fr-conc.jsonl; rm -f $L
 timeout 200 python3 scripts/checkin-durability.py $REG_BASE $J burst $L --seconds 120 --parties 40 --volunteers 3 --editor 1 >/dev/null 2>&1
 step concurrency          python3 scripts/checkin-durability.py $REG_BASE $J verify $L
+rm -f /tmp/fr-crash.jsonl
 step crash-at-30          timeout 300 scripts/checkin-crash.sh 30 150 /tmp/fr-crash.jsonl
 fi
 
