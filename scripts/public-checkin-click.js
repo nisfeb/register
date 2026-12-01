@@ -17,8 +17,8 @@ const { homedir } = require('os');
 const BASE = process.env.REG_BASE || 'http://localhost:8080';
 const PAGE = BASE + '/apps/register/';
 const API = BASE + '/apps/register/api';
-const CHROME = '/usr/bin/chromium';
-const PUPPETEER = '/home/sneagan/software/personal/lattice/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+const CHROME = process.env.REG_CHROME || '/usr/bin/chromium';
+const PUPPETEER = process.env.REG_PUPPETEER || '/home/sneagan/software/personal/lattice/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
 
 let fails = 0;
 const check = (m, c, d) => {
@@ -37,12 +37,19 @@ const person = (first, last) => ({ first, last, child: false, days: { fri: true,
 const party = (mail, people) => ({ track: 'full', contact: { email: mail, phone: '904 555 0100', street: '1 Beach Rd', city: 'Jacksonville Beach', state: 'FL', zip: '32250' },
   org: '', why: 'click', assistance: false, together: false, people });
 
-async function complete(mail, people) {
+async function complete(mail, people, unsigned) {
   const d = await j(await post('/submit', party(mail, people)));
   if (!d.rid) throw new Error('submit failed: ' + JSON.stringify(d));
   await j(await post('/reg/' + d.rid + '/sign?t=' + d.token, {}));
   await sleep(1500);
   await j(await post('/reg/' + d.rid + '/pay?t=' + d.token, {}));
+  await sleep(1500);
+  // since v22 each walker signs before checking in
+  const pdf = Buffer.from(await (await fetch(PAGE + 'waiver.pdf')).arrayBuffer());
+  const doc = require('crypto').createHash('sha256').update(pdf).digest('hex');
+  for (const q of unsigned ? [] : people) {
+    await post('/reg/' + d.rid + '/sign-person?t=' + d.token, { first: q.first, last: q.last, role: 'self', mark: 'M1 1L9 9', doc, consent: true });
+  }
   await sleep(1500);
   return d;
 }
@@ -57,11 +64,12 @@ async function main() {
   const local = new Date(Date.parse(st.now) + offset * 3600000);
   const day = (n) => new Date(local.getTime() + n * 86400000).toISOString().slice(0, 10);
   const stamp = Date.now();
-  let two = null, one = null;
+  let two = null, one = null, un = null;
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox'] });
   try {
     two = await complete('checkin-click+two' + stamp + '@example.com', [person('Ana', 'Silva'), person('Bo', 'Silva')]);
     one = await complete('checkin-click+one' + stamp + '@example.com', [person('Cy', 'Solo')]);
+    un = await complete('checkin-click+un' + stamp + '@example.com', [person('Dee', 'Nosign')], true);
 
     // ---- before the day ----
     settings.event.days = [day(7), day(8), day(9)];
@@ -115,12 +123,32 @@ async function main() {
     check('one press checks them in', true);
     await p.reload({ waitUntil: 'networkidle2' });
     await p.waitForSelector('#view .card', { timeout: 60000 });
-    check('and reloading the link keeps saying so', /checked in\. A volunteer/.test(await p.$eval('#view .card', (n) => n.textContent)));
+    const soloDone = await p.$eval('#view .card', (n) => n.textContent);
+    check('and reloading the link keeps saying so', /checked in\. A volunteer/.test(soloDone));
+    check('the checked-in screen names the solo pilgrim with the time and waiver signed',
+      /Cy Solo/.test(soloDone) && /\d{1,2}:\d\d(am|pm)/.test(soloDone) && /Waiver signed/.test(soloDone), soloDone);
+
+    // ---- solo, no waiver: offered, not required ----
+    await p.goto(PAGE + '#checkin/' + un.rid + '/' + un.token, { waitUntil: 'networkidle2' });
+    await p.reload({ waitUntil: 'networkidle2' });
+    await p.waitForSelector('[data-act="checkin"]', { timeout: 60000 });
+    const unBefore = await p.$eval('#view .card', (n) => n.textContent);
+    check('an unsigned pilgrim sees Waiver not signed, a link to sign, and the check-in button',
+      /Waiver not signed/.test(unBefore) && !!(await p.$('#view a[href^="#sign/"]')), unBefore);
+    await p.click('[data-act="checkin"]');
+    await p.waitForFunction(() => /checked in\. A volunteer/.test(document.querySelector('#view .card').textContent), { timeout: 60000 });
+    const unDone = await p.$eval('#view .card', (n) => n.textContent);
+    check('checks in without signing, and the screen says Dee Nosign has not signed',
+      /Dee Nosign/.test(unDone) && /Waiver not signed/.test(unDone) && /waiver table/.test(unDone), unDone);
+    await p.click('#view a[href^="#sign/"]');
+    await p.waitForSelector('[data-act="sign-share"]', { timeout: 60000 });
+    check('the signing page it opens leads back to check-in',
+      !!(await p.$('a[href="#checkin/' + un.rid + '/' + un.token + '"]')));
   } finally {
     await browser.close();
     settings.event = wasEvent;
     await put('/admin/settings', settings);
-    for (const r of [two, one]) {
+    for (const r of [two, one, un]) {
       if (r) await post('/reg/' + r.rid + '/cancel?t=' + r.token, {});
     }
     await sleep(1500);

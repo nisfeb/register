@@ -192,6 +192,11 @@ ok('a tap sends its index and the name the phone showed',
 ok('an undo keeps its flag', page.tapBody({ rid: 'aaa', i: 0, undo: true, first: 'A', last: 'B' }).undo === true);
 ok('a tap queued before names were kept sends the index alone',
   JSON.stringify(page.tapBody({ rid: 'aaa', i: 1, day: 'fri' })) === JSON.stringify({ rid: 'aaa', i: 1, undo: false }));
+ok('a paper tap carries paper',
+  page.tapBody({ rid: 'aaa', i: 0, undo: false, paper: true, first: 'A', last: 'B' }).paper === true);
+ok('an undo never carries paper',
+  page.tapBody({ rid: 'aaa', i: 0, undo: true, paper: true, first: 'A', last: 'B' }).paper === undefined);
+ok('a plain tap carries no paper', page.tapBody({ rid: 'aaa', i: 0, first: 'A', last: 'B' }).paper === undefined);
 
 // ---- the roster merge ----
 function rows() {
@@ -217,6 +222,12 @@ ok('a queued tap paints the person checked in before the ship knows',
   merged[0].people[0].checked === true && merged[0].people[0].by === 'admin:Pat');
 ok('a queued undo unpaints one the ship still has checked in',
   merged[0].people[1].checked === false && !merged[0].people[1].at);
+(function () {
+  const rs = rows();
+  rs[0].people[0].signed = false;
+  const m = page.mergeRoster(rs, [], [{ rid: 'aaa', i: 0, day: 'fri', undo: false, paper: true, at: 'x' }], 'fri');
+  ok('a queued paper tap paints the person signed and checked in', m[0].people[0].signed === true && m[0].people[0].checked === true);
+})();
 merged = page.mergeRoster(rows(), [], [{ rid: 'aaa', i: 0, day: 'sat', undo: false, at: 'x' }], 'fri');
 ok('a tap for another day is left alone', merged[0].people[0].checked === false);
 merged = page.mergeRoster(rows(), [], [{ rid: 'zzz', i: 0, day: 'fri' }, { rid: 'aaa', i: 7, day: 'fri' }], 'fri');

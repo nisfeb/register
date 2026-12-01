@@ -19,8 +19,8 @@ const { readFileSync } = require('fs');
 const { homedir } = require('os');
 
 const BASE = process.env.REG_BASE || 'http://localhost:8080';
-const CHROME = '/usr/bin/chromium';
-const PUPPETEER = '/home/sneagan/software/personal/lattice/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+const CHROME = process.env.REG_CHROME || '/usr/bin/chromium';
+const PUPPETEER = process.env.REG_PUPPETEER || '/home/sneagan/software/personal/lattice/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
 const TICK = 1500;   // what the page's minute timer is shortened to
 
 let fails = 0;

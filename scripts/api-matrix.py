@@ -402,6 +402,7 @@ def run():
     truthful()
     firsttimers()
     checkin(ana_rid, w2_rid)
+    signatures(ana_rid, ana_tok)
     selfcheckin(ana_rid, ana_tok)
     backoffice(ana_rid)
 
@@ -772,6 +773,130 @@ def checkin(done_rid, waiting_rid):
     settle()
 
 
+def signatures(rid, tok):
+    # ---- every walker signs the waiver (v22) ----
+    # Ana and Cy are adults, Bo is their child: two self signatures and
+    # two guardians. It ends with all three signed, which the self
+    # check-in section after it needs.
+    import hashlib, urllib.request
+    pdf = urllib.request.urlopen(HOST + '/apps/register/waiver.pdf', timeout=60).read()
+    doc = hashlib.sha256(pdf).hexdigest()
+    check('the waiver PDF is served to anyone', len(pdf) > 1000 and pdf[:5] == b'%PDF-', len(pdf))
+    code, _ = head('/apps/register/pdf-lib.min.js')
+    check('pdf-lib is the owner\'s alone', code == 403, code)
+
+    def page(t):
+        return curl('GET', API + f'/reg/{rid}/waivers?t={t}')
+
+    def sign(t, first, last, role, signer='', mark='M10 10L50 40l5 5', d=None, consent=True):
+        return curl('POST', API + f'/reg/{rid}/sign-person?t={t}',
+                    {'first': first, 'last': last, 'role': role, 'signer': signer, 'mark': mark,
+                     'doc': doc if d is None else d, 'consent': consent})
+
+    code, d = page('wrong')
+    check('the signing page with a wrong token is 404', code == 404, code)
+    code, d = page('')
+    check('and with no token is 404', code == 404, code)
+    code, d = page(tok)
+    check('the manage token opens the signing page: three people, nobody signed, the PDF\'s hash',
+          code == 200 and len(d.get('people', [])) == 3 and not any(p['signed'] for p in d['people'])
+          and d.get('doc') == doc and len(d.get('date', '')) == 10, (code, d))
+    link = d.get('link') or ''
+    check('and is shown the sign link', f'#sign/{rid}/' in link, link)
+    stok = link.rsplit('/', 1)[-1]
+    code, d = page(stok)
+    check('the sign token opens it too, without the link', code == 200 and d.get('link') is None and len(d['people']) == 3, (code, d))
+    code, d = reg(rid, stok)
+    check('the sign token cannot read the registration', code == 404, code)
+    code, d = curl('POST', API + f'/reg/{rid}/edit?t={stok}', {})
+    check('or edit it', code == 404, code)
+    code, d = curl('POST', API + f'/reg/{rid}/cancel?t={stok}', {})
+    check('or cancel it', code == 404, code)
+
+    code, d = sign(stok, 'Zed', 'Nobody', 'self')
+    check('a name not in the party is 404 person', code == 404 and d.get('code') == 'person', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'guardian', 'Cy Silva')
+    check('a guardian for an adult is 400 role', code == 400 and d.get('code') == 'role', (code, d))
+    code, d = sign(stok, 'Bo', 'Silva', 'self')
+    check('a child signing for themselves is 400 role', code == 400 and d.get('code') == 'role', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'paper')
+    check('paper from the page is 400 role', code == 400 and d.get('code') == 'role', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'self', d='0' * 64)
+    check('another document\'s hash is 409 stale', code == 409 and d.get('code') == 'stale', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'self', mark='')
+    check('no mark is 400 mark', code == 400 and d.get('code') == 'mark', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'self', mark='M1 1<script>')
+    check('a mark with other characters is 400 mark', code == 400 and d.get('code') == 'mark', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'self', mark='M1 1' + 'L2 2' * 5000)
+    check('a mark over 16 KB is 400 mark', code == 400 and d.get('code') == 'mark', (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'self', consent=False)
+    check('no consent is 400 consent', code == 400 and d.get('code') == 'consent', (code, d))
+    code, d = sign(stok, 'Bo', 'Silva', 'guardian', '')
+    check('a guardian with no name is 400 signer', code == 400 and d.get('code') == 'signer', (code, d))
+    code, d = admin('GET', '/reg/' + rid)
+    check('none of that wrote a record', code == 200 and d.get('sigs') == [], (code, d.get('sigs')))
+
+    code, d = sign(stok, 'ana', 'SILVA', 'self')
+    check('Ana signs for herself, her name in any case', code == 200 and d['people'][0]['signed'] is True
+          and not d['people'][1]['signed'] and not d['people'][2]['signed'], (code, d))
+    code, d = sign(stok, 'Ana', 'Silva', 'self')
+    check('a second signature for her is 409 signed', code == 409 and d.get('code') == 'signed', (code, d))
+    code, d = sign(stok, 'Bo', 'Silva', 'guardian', 'Ana Silva')
+    check('one guardian signs for Bo: not yet signed, and named',
+          code == 200 and d['people'][1]['signed'] is False and d['people'][1]['guardians'] == ['Ana Silva'], (code, d))
+    code, d = sign(stok, 'Bo', 'Silva', 'guardian', 'ana silva')
+    check('the same guardian again is 409 twice', code == 409 and d.get('code') == 'twice', (code, d))
+    code, d = sign(tok, 'Bo', 'Silva', 'guardian', 'Cy Silva')
+    check('a second guardian, on the manage link, signs Bo', code == 200 and d['people'][1]['signed'] is True, (code, d))
+    code, d = sign(stok, 'Bo', 'Silva', 'guardian', 'Dee Silva')
+    check('a third is 409 signed', code == 409 and d.get('code') == 'signed', (code, d))
+
+    code, d = admin('GET', '/reg/' + rid)
+    sigs = d.get('sigs') or []
+    a = sigs[0] if sigs else {}
+    check('the ship holds three records, each with time, place, document and consent',
+          code == 200 and len(sigs) == 3 and a.get('role') == 'self' and a.get('signer') == 'Ana Silva'
+          and a.get('by') == 'pilgrim' and a.get('ip') and a.get('doc') == doc and a.get('mark', '').startswith('M10 10')
+          and 'electronically' in a.get('consent', '') and a.get('at', '').startswith('20'), (code, sigs))
+    check('and the backoffice reads Cy as still to sign', [w['signed'] for w in d.get('waivers', [])] == [True, True, False], d.get('waivers'))
+    code, d = admin('GET', '/regs')
+    row = next((r for r in d.get('regs', []) if r['id'] == rid), {})
+    check('the roster row counts one unsigned', row.get('unsigned') == 1, row.get('unsigned'))
+    code, d = roster('fri')
+    mine = row_of(d.get('rows', []), rid) or {}
+    check('the volunteers\' roster says who has signed', [p.get('signed') for p in mine.get('people', [])] == [True, True, False], mine)
+
+    code, d = admin('POST', '/reg/' + rid, {'op': 'paper', 'i': 9})
+    check('paper for a person not in the party is 400', code == 400, (code, d))
+    code, d = admin('POST', '/reg/' + rid, {'op': 'paper', 'i': 2})
+    check('an organizer records Cy\'s paper waiver', code == 200, (code, d))
+    settle()
+    code, d = admin('GET', '/reg/' + rid)
+    p = (d.get('sigs') or [{}])[-1]
+    check('as a paper record by the organizer, and everyone is signed',
+          p.get('role') == 'paper' and p.get('by') == 'admin:matrix' and all(w['signed'] for w in d.get('waivers', [])), (p, d.get('waivers')))
+    code, d = admin('GET', '/regs')
+    row = next((r for r in d.get('regs', []) if r['id'] == rid), {})
+    check('and the roster row counts none unsigned', row.get('unsigned') == 0, row.get('unsigned'))
+
+    code, d = admin('POST', '/sign-mail', {'dry': True})
+    check('the signing links answer how many are due, sending nothing', code == 200 and isinstance(d.get('due'), int), (code, d))
+    code, d = curl('POST', API + '/admin/sign-mail', {'dry': True})
+    check('sign-mail without the cookie is 403', code == 403, code)
+    code, d = admin('GET', '/export/bundle.json')
+    check('the backup carries the signatures', code == 200 and len((d.get('sigs') or {}).get(rid, [])) == 4, (code, str(d.get('sigs'))[:200]))
+
+    # a cancelled party signs nothing
+    code, d = curl('POST', API + '/submit', party('full', 'matrix-gone@example.com', [person('Gil', 'Gone')]))
+    g_rid, g_tok = d['rid'], d['token']
+    settle()
+    curl('POST', API + f'/reg/{g_rid}/cancel?t={g_tok}', {})
+    settle()
+    code, d = curl('POST', API + f'/reg/{g_rid}/sign-person?t={g_tok}',
+                   {'first': 'Gil', 'last': 'Gone', 'role': 'self', 'mark': 'M1 1', 'doc': doc, 'consent': True})
+    check('a cancelled party\'s signature is 409 gone', code == 409 and d.get('code') == 'gone', (code, d))
+
+
 def selfcheckin(done_rid, done_tok):
     # ---- the pilgrim's own check-in link ----
     # the ship decides the day from its clock shifted by the event's
@@ -824,6 +949,45 @@ def selfcheckin(done_rid, done_tok):
     check('and writes no second history line', len(d['history']) == lines, (lines, len(d['history'])))
     code, d = here(done_rid, done_tok, [1])
     check('the third arrives later on the same link', code == 200 and all(p['checked'] for p in d['people']), (code, d))
+    settle()
+
+    # a person with no signed waiver checks in like anyone: the page
+    # says they have not signed, and paper comes later at the table
+    import hashlib, urllib.request
+    doc = hashlib.sha256(urllib.request.urlopen(HOST + '/apps/register/waiver.pdf', timeout=60).read()).hexdigest()
+    code, d = curl('POST', API + '/submit', party('full', 'matrix-unsigned@example.com', [person('Una', 'Sign'), person('Uri', 'Sign')]))
+    un_rid, un_tok = d['rid'], d['token']
+    settle()
+    curl('POST', API + f'/reg/{un_rid}/sign?t={un_tok}', {}); settle()
+    curl('POST', API + f'/reg/{un_rid}/pay?t={un_tok}', {}); settle()
+    code, d = curl('POST', API + f'/reg/{un_rid}/sign-person?t={un_tok}',
+                   {'first': 'Una', 'last': 'Sign', 'role': 'self', 'mark': 'M1 1L9 9', 'doc': doc, 'consent': True})
+    check('Una signs and Uri does not', code == 200, (code, d))
+    code, d = page(un_rid, un_tok)
+    check('the check-in page says who has signed', code == 200 and [p.get('signed') for p in d['people']] == [True, False], (code, d))
+    code, d = here(un_rid, un_tok, [1])
+    check('Uri alone checks in, still unsigned', code == 200 and [p['checked'] for p in d['people']] == [False, True]
+          and [p.get('signed') for p in d['people']] == [True, False], (code, d))
+    code, d = here(un_rid, un_tok, [0, 1])
+    check('both asked: both are in', code == 200 and [p['checked'] for p in d['people']] == [True, True], (code, d))
+    settle()
+    code, d = admin('GET', '/reg/' + un_rid)
+    was = d['people'][1]['checkins'].get('fri')
+    code, d = tap('fri', [{'rid': un_rid, 'i': 1, 'paper': True, 'first': 'Uri', 'last': 'Sign'}])
+    check('the paper table\'s tap for Uri, already in, is taken', code == 200, (code, d))
+    settle()
+    code, d = admin('GET', '/reg/' + un_rid)
+    paper = [x for x in d.get('sigs', []) if x.get('role') == 'paper']
+    check('as one paper record, and his own check-in kept', len(paper) == 1 and paper[0]['first'] == 'Uri' and paper[0]['by'] == 'admin:matrix'
+          and was and d['people'][1]['checkins'].get('fri') == was, (paper, was, d['people'][1].get('checkins')))
+    code, d = page(un_rid, un_tok)
+    check('and the check-in page now says he has signed', code == 200 and [p.get('signed') for p in d['people']] == [True, True], (code, d))
+    code, d = tap('fri', [{'rid': un_rid, 'i': 1, 'undo': True, 'paper': True}])
+    settle()
+    code, d = admin('GET', '/reg/' + un_rid)
+    check('an undo with paper adds no record', len([x for x in d.get('sigs', []) if x.get('role') == 'paper']) == 1, d.get('sigs'))
+    tap('fri', [{'rid': un_rid, 'i': 0, 'undo': True}])
+    curl('POST', API + f'/reg/{un_rid}/cancel?t={un_tok}', {})
     settle()
 
     # a party that has not paid gets no further than the organizers

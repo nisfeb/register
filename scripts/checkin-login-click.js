@@ -12,8 +12,8 @@
 const { readFileSync } = require('fs');
 
 const BASE = process.env.REG_BASE || 'http://localhost:8126';
-const CHROME = '/usr/bin/chromium';
-const PUPPETEER = '/home/sneagan/software/personal/lattice/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+const CHROME = process.env.REG_CHROME || '/usr/bin/chromium';
+const PUPPETEER = process.env.REG_PUPPETEER || '/home/sneagan/software/personal/lattice/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
 const API = BASE + '/apps/register/api';
 
 let fails = 0;

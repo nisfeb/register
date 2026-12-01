@@ -29,7 +29,8 @@ import kernel
 ROOT = '/register-dev/code'
 MITES = {'js': 'application/javascript', 'html': 'text/html', 'css': 'text/css',
          'svg': 'image/svg+xml', 'txt': 'text/plain', 'md': 'text/markdown',
-         'json': 'application/json', 'hoon': 'text/plain', 'png': 'image/png'}
+         'json': 'application/json', 'hoon': 'text/plain', 'png': 'image/png',
+         'pdf': 'application/pdf'}
 
 
 def cookie(jar):

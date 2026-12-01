@@ -21,7 +21,7 @@ PIER=$HOME/fleet/piers/tev
 python3 "$HERE/checkin-durability.py" $B "$J" burst "$LOG" --seconds "$SECS" --day fri --parties 30 &
 BURST=$!
 sleep "$AT"
-KING=$(pgrep -f "vere-v4.6-linux-x86_64 tev --http-port 8126" | head -1)
+KING=$(pgrep -f "vere-v4.6[a-z-]*-linux-x86_64 tev --http-port 8126" | head -1)
 SERF=$(pgrep -f "work --snap-dir $PIER " | head -1)
 [ -n "$KING" ] || { echo "crash: no ~tev king on 8126"; kill $BURST; exit 2; }
 kill -9 $KING ${SERF:-}

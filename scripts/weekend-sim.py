@@ -16,7 +16,7 @@ Run: python3 scripts/weekend-sim.py http://localhost:8080 /tmp/wex.cookies
 It moves event.days in settings for the run and puts them back, and
 cancels the parties it made. Run it against a test ship only.
 """
-import json, subprocess, sys, time
+import hashlib, json, subprocess, sys, time, urllib.request
 from datetime import datetime, timedelta
 
 HOST = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:8080'
@@ -24,6 +24,7 @@ JAR = sys.argv[2] if len(sys.argv) > 2 else '/tmp/wex.cookies'
 API = HOST + '/apps/register/api'
 INSTANCE = HOST + '/grubbery/ball/apps/shell/desks/register.desk/desk/data/register.register_app'
 ACTOR = 'weekend'
+DOC = hashlib.sha256(urllib.request.urlopen(HOST + '/apps/register/waiver.pdf', timeout=60).read()).hexdigest()
 fails = []
 
 
@@ -84,6 +85,11 @@ def make(track, mail, people, pay=True):
     settle()
     if pay:
         curl('POST', API + f'/reg/{rid}/pay?t={tok}', {})
+        settle()
+        # since v22 each walker signs the waiver for themselves
+        for q in people:
+            curl('POST', API + f'/reg/{rid}/sign-person?t={tok}',
+                 {'first': q['first'], 'last': q['last'], 'role': 'self', 'mark': 'M1 1L9 9', 'doc': DOC, 'consent': True})
         settle()
     return rid, tok
 
