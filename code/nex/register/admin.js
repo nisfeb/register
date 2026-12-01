@@ -386,6 +386,54 @@
     return doc;
   }
 
+  // Helvetica in pdf-lib uses WinAnsi: keep printable ASCII and Latin-1,
+  // straighten smart punctuation, strip unsupported diacritics, and fall
+  // back to '?' so an unexpected character never breaks PDF generation.
+  function pdfText(s) {
+    var t = String(s === undefined || s === null ? '' : s)
+      .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-');
+    var out = '';
+    for (var i = 0; i < t.length; i++) {
+      var ch = t[i], cp = ch.charCodeAt(0);
+      if ((cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xff)) {
+        out += ch;
+      } else {
+        var n = ch;
+        try { n = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { }
+        n = n.replace(/[^\x20-\x7e\xa0-\xff]/g, '?');
+        out += n || '?';
+      }
+    }
+    return out;
+  }
+  // pair each person in the party with their own drawn signature records,
+  // claiming records in order so two people of the same name and age do
+  // not both stamp the first person's signature
+  function pdfPairs(waivers, sigs) {
+    var used = [], out = [];
+    (waivers || []).forEach(function (w) {
+      var mine = [];
+      (sigs || []).forEach(function (x, idx) {
+        if (used[idx] || x.role === 'paper' || !!x.child !== !!w.child) return;
+        if (String(x.first).toLowerCase() !== String(w.first).toLowerCase()) return;
+        if (String(x.last).toLowerCase() !== String(w.last).toLowerCase()) return;
+        mine.push({ s: x, idx: idx });
+      });
+      if (!mine.length) return;
+      var picked = [mine[0]];
+      if (w.child) {
+        var firstSigner = String(mine[0].s.signer || '').trim().toLowerCase();
+        var second = mine.slice(1).filter(function (m) {
+          return String(m.s.signer || '').trim().toLowerCase() !== firstSigner;
+        })[0];
+        if (second) picked.push(second);
+      }
+      picked.forEach(function (m) { used[m.idx] = true; });
+      out.push({ w: w, sigs: picked.map(function (m) { return m.s; }) });
+    });
+    return out;
+  }
+
   var pure = {
     settleIntents: settleIntents,
     intentMatches: intentMatches, tagCounts: tagCounts, withTag: withTag, withoutTag: withoutTag,
@@ -394,7 +442,7 @@
     ageText: ageText, patchReg: patchReg, settled: settled, patchRow: patchRow,
     verdict: verdict, addedText: addedText, HOLD: HOLD,
     emailsOf: emailsOf, matches: matches, liveEmails: liveEmails, superseded: superseded,
-    settingsBody: settingsBody,
+    settingsBody: settingsBody, pdfText: pdfText, pdfPairs: pdfPairs,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; }
   if (typeof document === 'undefined') { return; }
@@ -993,23 +1041,18 @@
           function stamp(page, slot, s) {
             var S = SLOTS[slot];
             page.drawSvgPath(s.mark, { x: S.x, y: S.base + S.h * 0.8, scale: S.h / 150, borderColor: ink, borderWidth: 4 });
-            page.drawText(String(s.signer), { x: S.nx, y: S.ny + 2, size: 10, font: font, color: ink });
-            page.drawText(dateOf(s.at, off), { x: S.dx, y: S.dy + 2, size: 10, font: font, color: ink });
+            page.drawText(pdfText(s.signer), { x: S.nx, y: S.ny + 2, size: 10, font: font, color: ink });
+            page.drawText(pdfText(dateOf(s.at, off)), { x: S.dx, y: S.dy + 2, size: 10, font: font, color: ink });
           }
           var chain = Promise.resolve();
-          (r.waivers || []).forEach(function (w) {
-            var mine = sigs.filter(function (x) {
-              return x.role !== 'paper' && !!x.child === !!w.child &&
-                String(x.first).toLowerCase() === String(w.first).toLowerCase() &&
-                String(x.last).toLowerCase() === String(w.last).toLowerCase();
-            });
-            if (!mine.length) return;
+          pdfPairs(r.waivers, sigs).forEach(function (pair) {
+            var w = pair.w, mine = pair.sigs;
             chain = chain.then(function () {
               return out.copyPages(orig, [0, 1]).then(function (pp) {
                 out.addPage(pp[0]); out.addPage(pp[1]);
                 stamp(pp[1], 'main', mine[0]);
                 if (w.child) {
-                  pp[1].drawText(w.first + ' ' + w.last, { x: 238, y: 210, size: 10, font: font, color: ink });
+                  pp[1].drawText(pdfText(w.first + ' ' + w.last), { x: 238, y: 210, size: 10, font: font, color: ink });
                   if (mine[1]) stamp(pp[1], 'other', mine[1]);
                 }
               });
@@ -1019,7 +1062,7 @@
             var page = out.addPage([612, 792]), y = 750;
             // evidence is never cut short: a long line wraps at a space
             function ln(t, size) {
-              var rest = String(t).replace(/[^\x20-\x7e]/g, '?'), first = true;
+              var rest = pdfText(t), first = true;
               while (first || rest) {
                 var cut = rest.length <= 105 ? rest.length : (rest.lastIndexOf(' ', 105) > 20 ? rest.lastIndexOf(' ', 105) : 105);
                 if (y < 50) { page = out.addPage([612, 792]); y = 750; }
@@ -1944,7 +1987,9 @@
         '<dt>Event days</dt><dd>' + esc((dry.event_days || []).join(', ')) + '</dd>' +
         '<dt>Would overwrite</dt><dd>' + esc(dry.overwrite) + '</dd>' +
         '<dt>Intentions</dt><dd>' + (dry.intents === null || dry.intents === undefined
-          ? 'none in this file: the ones here are left alone' : esc(dry.intents)) + '</dd></dl>' +
+          ? 'none in this file: the ones here are left alone' : esc(dry.intents)) + '</dd>' +
+        '<dt>Signatures</dt><dd>' + (dry.sigs === null || dry.sigs === undefined
+          ? 'none in this file: the ones here are left alone' : esc(dry.sigs) + (Number(dry.sigs) === 1 ? ' party' : ' parties')) + '</dd></dl>' +
         '<p class="help">A restore stamps every registration it writes as updated now, ' +
         'so the 48 hour hold starts again for each one.</p>';
     } else if (fileBody) {

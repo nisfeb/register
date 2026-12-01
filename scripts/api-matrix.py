@@ -896,6 +896,36 @@ def signatures(rid, tok):
                    {'first': 'Gil', 'last': 'Gone', 'role': 'self', 'mark': 'M1 1', 'doc': doc, 'consent': True})
     check('a cancelled party\'s signature is 409 gone', code == 409 and d.get('code') == 'gone', (code, d))
 
+    # father (adult) and son (child) sharing the same name, plus trimmed guardian names
+    code, d = curl('POST', API + '/submit', party('full', 'matrix-jr@example.com', [
+        person('John', 'Same', child=False), person('John', 'Same', child=True)]))
+    jr_rid, jr_tok = d['rid'], d['token']
+    settle()
+    curl('POST', API + f'/reg/{jr_rid}/sign?t={jr_tok}', {}); settle()
+    curl('POST', API + f'/reg/{jr_rid}/pay?t={jr_tok}', {}); settle()
+    code, d = curl('POST', API + f'/reg/{jr_rid}/sign-person?t={jr_tok}',
+                   {'first': 'John', 'last': 'Same', 'role': 'self', 'mark': 'M1 1L9 9', 'doc': doc, 'consent': True})
+    check('same-name father signs for himself', code == 200 and [p['signed'] for p in d['people']] == [True, False], (code, d))
+    code, d = curl('POST', API + f'/reg/{jr_rid}/sign-person?t={jr_tok}',
+                   {'first': 'John', 'last': 'Same', 'role': 'guardian', 'signer': '   ', 'mark': 'M1 1L9 9', 'doc': doc, 'consent': True})
+    check('a whitespace-only guardian name is 400 signer', code == 400 and d.get('code') == 'signer', (code, d))
+    code, d = curl('POST', API + f'/reg/{jr_rid}/sign-person?t={jr_tok}',
+                   {'first': 'John', 'last': 'Same', 'role': 'guardian', 'signer': '  Jane Same  ', 'mark': 'M1 1L9 9', 'doc': doc, 'consent': True})
+    check('same-name child takes first guardian signature', code == 200 and d['people'][1]['guardians'] == ['Jane Same'], (code, d))
+    code, d = curl('POST', API + f'/reg/{jr_rid}/sign-person?t={jr_tok}',
+                   {'first': 'John', 'last': 'Same', 'role': 'guardian', 'signer': 'Jane Same ', 'mark': 'M1 1L9 9', 'doc': doc, 'consent': True})
+    check('same guardian with trailing space is 409 twice', code == 409 and d.get('code') == 'twice', (code, d))
+    code, d = curl('POST', API + f'/reg/{jr_rid}/sign-person?t={jr_tok}',
+                   {'first': 'John', 'last': 'Same', 'role': 'guardian', 'signer': 'John Same', 'mark': 'M1 1L9 9', 'doc': doc, 'consent': True})
+    check('same-name child takes second guardian and both are signed', code == 200 and [p['signed'] for p in d['people']] == [True, True], (code, d))
+    code, d = admin('POST', '/reg/' + jr_rid, {'op': 'paper', 'i': 1})
+    settle()
+    code2, d2 = admin('GET', '/reg/' + jr_rid)
+    check('same-name child also takes a paper waiver record',
+          code == 200 and any(x.get('role') == 'paper' and x.get('child') is True for x in (d2.get('sigs') or [])), (code, d2.get('sigs')))
+    curl('POST', API + f'/reg/{jr_rid}/cancel?t={jr_tok}', {})
+    settle()
+
 
 def selfcheckin(done_rid, done_tok):
     # ---- the pilgrim's own check-in link ----

@@ -2865,16 +2865,22 @@
     (apply-checkins regs day by t.items done [row bad])
   ::  a paper waiver the volunteer took goes in before the check-in, so
   ::  a queue drained later lands both in one order
-  ;<  ~  bind:m
-    =/  n  (fiber:fiber:nexus ,~)
+  ;<  perr=(unit tang)  bind:m
+    =/  n  (fiber:fiber:nexus ,(unit tang))
     ?.  &((gb:reg it 'paper') !(gb:reg it 'undo'))  (pure:n ~)
     =/  p=person:reg  (snag (need at) people:(need cur))
     =/  ps=sig:reg
       :*  first.p  last.p  child.p  %paper  (rap 3 ~[first.p ' ' last.p])  ''
           *@da  by  ''  ''  (pdf-hash:reg waiver-pdf)  ''
       ==
-    ;<  *  bind:n  (poke-writer (en-sign-op id:(need cur) ps))
-    (pure:n ~)
+    (poke-writer (en-sign-op id:(need cur) ps))
+  ?^  perr
+    =/  row=json
+      %-  pairs:enjs:format
+      :~  ['rid' s+rid]  ['i' (en-num:reg i)]
+          ['why' s+'the ship did not take this tap']
+      ==
+    (apply-checkins regs day by t.items done [row bad])
   =/  pk=json
     %-  pairs:enjs:format
     :~  ['op' s+'checkin']  ['rid' s+rid]  ['i' (en-num:reg (need at))]
@@ -2929,12 +2935,20 @@
   ::  could set two phones resending a tap and an undo at each other
   ?:  (gb:reg it 'undo')  (confirm-each day t.items refused done bad)
   ;<  cur=(unit reg:reg)  bind:m  (find-reg 1 ?:((ok-rid:reg rid) `@ta`rid %$))
+  ;<  sigs=(list sig:reg)  bind:m
+    ?~  cur  (pure:(fiber:fiber:nexus ,(list sig:reg)) ~)
+    ?.  (gb:reg it 'paper')  (pure:(fiber:fiber:nexus ,(list sig:reg)) ~)
+    (read-sigs 1 id.u.cur)
   =/  landed=?
     ?~  cur  |
     =/  at=(unit @ud)
       (person-at:reg people.u.cur u.idx (gs:reg it 'first') (gs:reg it 'last') (fall (gn:reg it 'n') 0))
     ?~  at  |
-    (~(has by checkins:(snag u.at people.u.cur)) day)
+    ?&  (~(has by checkins:(snag u.at people.u.cur)) day)
+        ?|  !(gb:reg it 'paper')
+            (snag u.at (signed-people:reg people.u.cur sigs (party-paper:reg u.cur)))
+        ==
+    ==
   ?:  landed  (confirm-each day t.items refused done bad)
   =/  row=json
     %-  pairs:enjs:format
@@ -3126,10 +3140,17 @@
   =/  role=@t  (gs:reg jon 'role')
   ::  paper is a volunteer's, never the page's
   =/  rt=@tas  ?:(?=(?(%self %guardian) role) role %$)
+  ::  a father and son can share a name: pick the adult for self and
+  ::  the child for guardian
+  =/  fit=(list person:reg)
+    ?:  =(%self rt)  (skim `(list person:reg)`who |=(p=person:reg !child.p))
+    ?:  =(%guardian rt)  (skim `(list person:reg)`who |=(p=person:reg child.p))
+    ~
+  =/  target=person:reg  ?~(fit i.who i.fit)
   =/  s=sig:reg
-    :*  first.i.who  last.i.who  child.i.who  rt
-        ?:  =(%self rt)  (rap 3 ~[first.i.who ' ' last.i.who])
-        (end [3 200] (gs:reg jon 'signer'))
+    :*  first.target  last.target  child.target  rt
+        ?:  =(%self rt)  (trim-space:reg (end [3 200] (rap 3 ~[first.target ' ' last.target])))
+        (trim-space:reg (end [3 200] (gs:reg jon 'signer')))
         (gs:reg jon 'mark')  *@da  'pilgrim'  ip  ua  (gs:reg jon 'doc')
         ?.  (gb:reg jon 'consent')  ''
         (gs:reg (with-starter:reg raw-cj) 'sign.consent')
@@ -3161,7 +3182,7 @@
   =/  have=(list json)  ?:(?=([%a *] sj) p.sj ~)
   =/  s=sig:reg
     :*  (gs:reg jon 'first')  (gs:reg jon 'last')  (gb:reg jon 'child')
-        `@tas`(gs:reg jon 'role')  (end [3 200] (gs:reg jon 'signer'))
+        `@tas`(gs:reg jon 'role')  (trim-space:reg (end [3 200] (gs:reg jon 'signer')))
         (gs:reg jon 'mark')  now  (by-of jon)  (end [3 200] (gs:reg jon 'ip'))
         (end [3 400] (gs:reg jon 'ua'))  (gs:reg jon 'doc')  (gs:reg jon 'consent')
     ==

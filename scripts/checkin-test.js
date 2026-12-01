@@ -665,4 +665,34 @@ ok('a one-step path still just sets the key',
 ok('and what was set reads back',
   back.getPath(sp({ at_capacity: true }, 'at_capacity.bambino', false), 'at_capacity.bambino') === false);
 
+// ---- signed PDF helpers: WinAnsi safety and pairing duplicate names ----
+ok('pdfText keeps Latin-1 accents', back.pdfText('Jos\u00e9 Garc\u00eda') === 'Jos\u00e9 Garc\u00eda');
+ok('pdfText straightens smart quotes and dashes',
+  back.pdfText('O\u2019Brien \u201cA\u201d \u2013 B') === 'O\'Brien "A" - B');
+ok('pdfText strips unsupported diacritics and replaces non-WinAnsi',
+  back.pdfText('\u0141ukasz \u0106wik') === '?ukasz Cwik' && !/[^\x20-\x7e\xa0-\xff]/.test(back.pdfText('Ana\n\ud83c\udf89')));
+(function () {
+  const twoAdults = back.pdfPairs(
+    [{ first: 'John', last: 'Smith', child: false }, { first: 'John', last: 'Smith', child: false }],
+    [{ first: 'John', last: 'Smith', child: false, role: 'self', mark: 'M1 1' },
+      { first: 'John', last: 'Smith', child: false, role: 'self', mark: 'M2 2' }]
+  );
+  ok('two adults of the same name get their own signatures in the PDF',
+    twoAdults.length === 2 && twoAdults[0].sigs[0].mark === 'M1 1' && twoAdults[1].sigs[0].mark === 'M2 2');
+  const dadAndSon = back.pdfPairs(
+    [{ first: 'John', last: 'Smith', child: false }, { first: 'John', last: 'Smith', child: true }],
+    [{ first: 'John', last: 'Smith', child: false, role: 'self', signer: 'John Smith', mark: 'M1 1' },
+      { first: 'John', last: 'Smith', child: true, role: 'guardian', signer: 'Jane Smith', mark: 'M2 2' },
+      { first: 'John', last: 'Smith', child: true, role: 'guardian', signer: 'John Smith', mark: 'M3 3' }]
+  );
+  ok('father and son of the same name keep their own signatures',
+    dadAndSon.length === 2 && dadAndSon[0].sigs.length === 1 && dadAndSon[0].sigs[0].mark === 'M1 1' &&
+    dadAndSon[1].sigs.length === 2 && dadAndSon[1].sigs[0].mark === 'M2 2' && dadAndSon[1].sigs[1].mark === 'M3 3');
+  const paperOnly = back.pdfPairs(
+    [{ first: 'Ana', last: 'Silva', child: false }],
+    [{ first: 'Ana', last: 'Silva', child: false, role: 'paper', mark: '' }]
+  );
+  ok('paper records are not stamped onto waiver pages', paperOnly.length === 0);
+})();
+
 console.log('ALL OK (' + n + ' checks)');

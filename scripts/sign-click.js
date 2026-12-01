@@ -205,7 +205,7 @@ async function main() {
       cyPaper.length === 1 && cyPaper[0].by === 'admin:Click' && cyIn.length === 1, JSON.stringify([cyPaper, (a.people || [])[2]]));
 
     // ---- the volunteer: Gus checks in with no waiver, paper comes later ----
-    await v.click('#q', { clickCount: 3 });
+    await v.evaluate(() => { document.getElementById('q').value = ''; });
     await v.type('#q', 'sign-click-gus+' + stamp);
     await sleep(500);
     await v.click('[data-tap="' + g.rid + ':0"]');

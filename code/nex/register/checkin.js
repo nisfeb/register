@@ -338,11 +338,13 @@
   var TIMEOUT = 60000;
   function api(url, opts) {
     var o = Object.assign({}, opts || {});
+    var wait = o.timeout || TIMEOUT;
+    delete o.timeout;
     var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = null;
     if (ctl) {
       o.signal = ctl.signal;
-      timer = setTimeout(function () { ctl.abort(); }, TIMEOUT);
+      timer = setTimeout(function () { ctl.abort(); }, wait);
     }
     var clear = function () { if (timer) clearTimeout(timer); };
     var sent;
@@ -753,6 +755,7 @@
     // longer than today
     store('register.day', { day: day, on: localDay(new Date()) });
     asking = null;
+    paperAsk = null;
     paintStored();
     render();
     fetchRoster();
@@ -788,7 +791,7 @@
       var ask1 = function () { paperAsk = { rid: parts[0], i: Number(parts[1]) }; render(); };
       if (!navigator.onLine) return ask1();
       var freeRead = spin(el);
-      return api(API + '/admin/reg/' + encodeURIComponent(parts[0])).then(function (d) {
+      return api(API + '/admin/reg/' + encodeURIComponent(parts[0]), { timeout: 5000 }).then(function (d) {
         freeRead();
         var w = (d.waivers || []).filter(function (x) { return Number(x.i) === Number(parts[1]); })[0];
         var same = w && String(w.first).toLowerCase() === String(tp.first).toLowerCase() &&
@@ -821,12 +824,13 @@
     if (ask) {
       var a = ask.split(':');
       asking = { rid: a[0], i: Number(a[1]) };
+      paperAsk = null;
       return render();
     }
     var un = el.getAttribute('data-undo');
     if (un) {
       var u = un.split(':');
-      return act(function () { asking = null; tap(u[0], Number(u[1]), true); });
+      return act(function () { asking = null; paperAsk = null; tap(u[0], Number(u[1]), true); });
     }
     var all = el.getAttribute('data-all');
     if (all) {
@@ -836,11 +840,13 @@
         var row = rows.filter(function (r) { return r.rid === all; })[0];
         if (!row) return;
         asking = null;
+        paperAsk = null;
         var mine = mergeRoster([row], fresh(), queue, day)[0];
         (row.people || []).forEach(function (p, k) {
-          // somebody with no waiver is tapped on their own, for paper
+          // somebody with no waiver is tapped on their own, for paper;
+          // somebody already checked in offline keeps their queued item
           var mp = (mine.people || [])[k] || p;
-          if (!p.checked && mp.signed !== false) {
+          if (!mp.checked && mp.signed !== false) {
             enqueue({
               rid: all, i: p.i, day: day, undo: false,
               at: new Date().toISOString(), by: 'admin:' + actor,

@@ -748,7 +748,7 @@
   =/  paper=@ud  (lent (skim mine |=(s=sig =(%paper role.s))))
   ?.  child.p  (add paper (lent (skim mine |=(s=sig =(%self role.s)))))
   =/  g=(list @t)
-    (turn (skim mine |=(s=sig =(%guardian role.s))) |=(s=sig (low signer.s)))
+    (turn (skim mine |=(s=sig =(%guardian role.s))) |=(s=sig (low (trim-space signer.s))))
   (add paper (pairs-of g))
 ::  +pairs-of: the most pairs of two different signers these make
 ::
@@ -854,12 +854,14 @@
 ++  sign-why
   |=  [r=reg sigs=(list sig) s=sig want=@t]
   ^-  (unit [code=@ud tag=@t why=@t])
-  =/  them=(list person)
+  =/  named=(list person)
     (skim people.r |=(p=person (name-is p first.s last.s)))
-  ?~  them  `[404 'person' 'no such person in this party']
+  ?~  named  `[404 'person' 'no such person in this party']
+  =/  them=(list person)
+    (skim `(list person)`named |=(p=person =(child.p child.s)))
+  ?~  them  `[400 'role' 'the party changed: reload']
   =/  p=person  i.them
-  =/  n=@ud  (lent (skim `(list person)`them |=(q=person =(child.q child.p))))
-  ?.  =(child.p child.s)  `[400 'role' 'the party changed: reload']
+  =/  n=@ud  (lent `(list person)`them)
   ?.  ?|  =(%paper role.s)
           &(=(%self role.s) !child.p)
           &(=(%guardian role.s) child.p)
@@ -869,7 +871,8 @@
   ?:  =(%paper role.s)  ~
   ?.  (ok-mark mark.s)  `[400 'mark' 'mark: draw a signature']
   ?:  =('' consent.s)  `[400 'consent' 'consent: tick the box']
-  ?:  =('' signer.s)  `[400 'signer' 'signer: type your name']
+  =/  who=@t  (trim-space signer.s)
+  ?:  =('' who)  `[400 'signer' 'signer: type your name']
   ?:  (gte (sets-for p sigs) n)  `[409 'signed' 'already signed']
   ?.  =(%guardian role.s)  ~
   =/  mine=@ud
@@ -877,7 +880,7 @@
     %+  skim  sigs
     |=  x=sig
     ?&  =(%guardian role.x)  child.x  (name-is p first.x last.x)
-        =((low signer.x) (low signer.s))
+        =((low (trim-space signer.x)) (low who))
     ==
   ?:  (gte mine n)  `[409 'twice' 'a second guardian must sign, not the same one']
   ~

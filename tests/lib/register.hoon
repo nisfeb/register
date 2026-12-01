@@ -1868,13 +1868,17 @@
 ++  test-signed-people
   =/  dad=person:reg  (named 'John' 'Smith' |)
   =/  son=person:reg  (named 'John' 'Smith' |)
+  =/  jr=person:reg   (named 'John' 'Smith' &)
   =/  kid=person:reg  (named 'Amy' 'Smith' &)
   =/  mom=person:reg  (named 'Jane' 'Smith' |)
   =/  self  (sig-for 'john' 'SMITH' | %self 'John Smith')
   =/  g1  (sig-for 'Amy' 'Smith' & %guardian 'Jane Smith')
   =/  g2  (sig-for 'Amy' 'Smith' & %guardian 'John Smith')
   =/  g1b  (sig-for 'Amy' 'Smith' & %guardian 'jane smith')
+  =/  g1s  (sig-for 'Amy' 'Smith' & %guardian '  Jane Smith  ')
   =/  pap  (sig-for 'Amy' 'Smith' & %paper 'Amy Smith')
+  =/  jg1  (sig-for 'John' 'Smith' & %guardian 'Jane Smith')
+  =/  jg2  (sig-for 'John' 'Smith' & %guardian 'John Smith')
   ;:  weld
     ::  an adult's own signature, the name matched case aside
     (expect-eq !>(~[& |]) !>((signed-people:reg ~[dad mom] ~[self] |)))
@@ -1883,8 +1887,9 @@
     ::  a child with one guardian is not signed; with two different ones it is
     (expect-eq !>(~[|]) !>((signed-people:reg ~[kid] ~[g1] |)))
     (expect-eq !>(~[&]) !>((signed-people:reg ~[kid] ~[g1 g2] |)))
-    ::  the same guardian twice is still one
+    ::  the same guardian twice is still one, spaces aside
     (expect-eq !>(~[|]) !>((signed-people:reg ~[kid] ~[g1 g1b] |)))
+    (expect-eq !>(~[|]) !>((signed-people:reg ~[kid] ~[g1 g1s] |)))
     ::  a child's paper
     (expect-eq !>(~[&]) !>((signed-people:reg ~[kid] ~[pap] |)))
     ::  a guardian's record never counts for an adult of the same name
@@ -1893,9 +1898,13 @@
     (expect-eq !>(~[& &]) !>((signed-people:reg ~[dad kid] ~ &)))
     ::  a rename detaches the signature
     (expect-eq !>(~[|]) !>((signed-people:reg ~[(named 'Jon' 'Smith' |)] ~[self] |)))
-    ::  father and son of one name: one signature signs the first only
+    ::  two adults of one name: one signature signs the first only
     (expect-eq !>(~[& |]) !>((signed-people:reg ~[dad son] ~[self] |)))
     (expect-eq !>(~[& &]) !>((signed-people:reg ~[dad son] ~[self self] |)))
+    ::  father (adult) and son (child) of one name: tracked independently
+    (expect-eq !>(~[& |]) !>((signed-people:reg ~[dad jr] ~[self] |)))
+    (expect-eq !>(~[| &]) !>((signed-people:reg ~[dad jr] ~[jg1 jg2] |)))
+    (expect-eq !>(~[& &]) !>((signed-people:reg ~[dad jr] ~[self jg1 jg2] |)))
     (expect-eq !>(0) !>((pairs-of:reg ~)))
     (expect-eq !>(1) !>((pairs-of:reg ~['a' 'a' 'b'])))
     (expect-eq !>(2) !>((pairs-of:reg ~['a' 'b' 'a' 'b'])))
@@ -1903,10 +1912,17 @@
 ++  test-sign-why
   =/  kid=person:reg  (named 'Amy' 'Smith' &)
   =/  mom=person:reg  (named 'Jane' 'Smith' |)
+  =/  dad=person:reg  (named 'John' 'Smith' |)
+  =/  jr=person:reg   (named 'John' 'Smith' &)
   =/  r=reg:reg  (some-reg %abc123def0 %complete %full 1 t0)
   =/  r=reg:reg  r(people ~[mom kid])
+  =/  r2=reg:reg  r(people ~[dad jr])
   =/  ok-self  (sig-for 'Jane' 'Smith' | %self 'Jane Smith')
   =/  ok-g  (sig-for 'Amy' 'Smith' & %guardian 'Jane Smith')
+  =/  dad-self  (sig-for 'John' 'Smith' | %self 'John Smith')
+  =/  jr-g1  (sig-for 'John' 'Smith' & %guardian 'Jane Smith')
+  =/  jr-g2  (sig-for 'John' 'Smith' & %guardian 'John Smith')
+  =/  jr-pap  (sig-for 'John' 'Smith' & %paper 'John Smith')
   =/  tag
     |=  u=(unit [code=@ud tag=@t why=@t])
     ^-  @t
@@ -1921,12 +1937,20 @@
     (expect-eq !>('mark') !>((tag (sign-why:reg r ~ ok-self(mark '<script>') 'doc'))))
     (expect-eq !>('mark') !>((tag (sign-why:reg r ~ ok-self(mark '') 'doc'))))
     (expect-eq !>('consent') !>((tag (sign-why:reg r ~ ok-self(consent '') 'doc'))))
+    (expect-eq !>('signer') !>((tag (sign-why:reg r ~ ok-g(signer '   ') 'doc'))))
     (expect-eq !>('signed') !>((tag (sign-why:reg r ~[ok-self] ok-self 'doc'))))
     (expect-eq !>('twice') !>((tag (sign-why:reg r ~[ok-g] ok-g(signer 'JANE smith') 'doc'))))
+    (expect-eq !>('twice') !>((tag (sign-why:reg r ~[ok-g] ok-g(signer '  jane smith  ') 'doc'))))
     (expect-eq !>('') !>((tag (sign-why:reg r ~[ok-g] ok-g(signer 'Bob Smith') 'doc'))))
     (expect-eq !>('signed') !>((tag (sign-why:reg r ~[ok-g ok-g(signer 'Bob')] ok-g(signer 'Cy') 'doc'))))
     ::  paper is taken even for someone signed: an extra record, not an error
     (expect-eq !>('') !>((tag (sign-why:reg r ~[ok-self] ok-self(role %paper, mark '', consent '') 'doc'))))
+    ::  father (adult) and son (child) of the same name can both sign, online or on paper
+    (expect-eq !>('') !>((tag (sign-why:reg r2 ~ dad-self 'doc'))))
+    (expect-eq !>('') !>((tag (sign-why:reg r2 ~[dad-self] jr-g1 'doc'))))
+    (expect-eq !>('') !>((tag (sign-why:reg r2 ~[dad-self jr-g1] jr-g2 'doc'))))
+    (expect-eq !>('signed') !>((tag (sign-why:reg r2 ~[dad-self jr-g1 jr-g2] jr-g1(signer 'Cy') 'doc'))))
+    (expect-eq !>('') !>((tag (sign-why:reg r2 ~ jr-pap(mark '', consent '') 'doc'))))
   ==
 ++  test-sign-bits
   =/  big=@t  (crip (reap 16.385 '1'))
