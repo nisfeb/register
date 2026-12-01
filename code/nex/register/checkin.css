@@ -106,3 +106,6 @@ p { margin: 0 0 .7rem; }
 @keyframes spin-turn { to { transform: rotate(360deg); } }
 .loading { text-align: center; color: var(--muted); padding: 2.5rem 0; }
 .loading .spin { display: block; width: 1.6rem; height: 1.6rem; border-width: 3px; margin: 0 auto .6rem; color: var(--accent); }
+.tag.bad { background: var(--bad); color: #fff; }
+.paper { border: 2px solid var(--bad); border-radius: 8px; padding: .6rem .8rem; }
+.paper p { margin: 0 0 .5rem; font-weight: 600; }

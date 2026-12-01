@@ -10,7 +10,7 @@
   var KEEP = '/grubbery/api/keep/apps/shell/desks/register.desk/desk/data/register.register_app/beacon/rev';
   var SHRINE = 350;   // the Sunday capacity at the Shrine, reported not enforced
   var TEMPLATES = ['confirmation', 'manage', 'waitlist', 'promoted', 'assistance_approved',
-    'assistance_declined', 'reminder', 'cancelled', 'checkin'];
+    'assistance_declined', 'reminder', 'cancelled', 'checkin', 'sign'];
   var DAYS = [['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']];
   var ACTS = [['walk', 'Walk'], ['mass', 'Mass'], ['holy_hour', 'Holy Hour'],
     ['social', 'Social'], ['bus', 'Bus'], ['trolley', 'Trolley']];
@@ -18,7 +18,7 @@
   var SEGMENTS = [['active', 'registrations'], ['all', 'everything'], ['complete', 'complete'], ['pending', 'pending'],
     ['waiver', 'stopped at the waiver'], ['payment', 'stopped at payment'],
     ['waitlist', 'wait list'], ['assistance', 'financial assistance'], ['unpaid', 'unpaid'],
-    ['unsigned', 'unsigned'], ['draft', 'drafts'], ['cancelled', 'cancelled'],
+    ['unsigned', 'unsigned'], ['nowaiver', 'waivers missing'], ['draft', 'drafts'], ['cancelled', 'cancelled'],
     ['bambino', 'Bambino only'], ['nonwalker', 'non-walkers'],
     ['first', 'with first-timers'],
     ['malta', 'NE Florida Order of Malta and volunteers'], ['exempt', 'exempt'],
@@ -55,7 +55,7 @@
   function mailGroups(doc) {
     var by = {};
     Object.keys(doc || {}).forEach(function (k) {
-      var hit = /^email\.([a-z0-9_]+)\.(subject|body)$/.exec(k);
+      var hit = /^email\.([a-z0-9_]+)\.(subject|body|sign_line)$/.exec(k);
       if (!hit) return;
       by[hit[1]] = by[hit[1]] || {};
       by[hit[1]][hit[2]] = k;
@@ -113,6 +113,11 @@
     } else if (op === 'waiver-paper') {
       out.waiver = Object.assign({}, out.waiver, { method: 'paper', status: 'completed', at: at });
       what = 'waiver signed on paper';
+    } else if (op === 'paper') {
+      var pw = (out.waivers || [])[body.i];
+      if (!pw) return null;
+      pw.signed = true;
+      what = 'paper: ' + pw.first + ' ' + pw.last;
     } else if (op === 'refund') {
       out.payment = Object.assign({}, out.payment, { refunded: true });
       what = 'payment refunded';
@@ -164,6 +169,7 @@
     if (op === 'pay') return (r.payment || {}).method === body.method;
     if (op === 'waiver-paper') return (r.waiver || {}).status === 'completed';
     if (op === 'refund') return !!(r.payment || {}).refunded;
+    if (op === 'paper') return !!((r.waivers || [])[body.i] || {}).signed;
     if (op === 'exempt') return !!r.exempt === !!body.on;
     if (op === 'reinstate') return r.status !== 'cancelled';
     if (op === 'cancel') return r.status === 'cancelled';
@@ -402,6 +408,9 @@
 
   var roster = null, pub = null, detail = null;
   var dayDoc = null, dayFilters = { seg: 'missing', q: '', again: false, force: false }, mailing = null;
+  var signMailing = false, signSaid = '';
+  var SIGN_WHO = 'Goes to the contact email of each complete registration with someone still to sign, once each. ' +
+    'Nobody on the wait list, cancelled, or not yet paid. Press it again later to reach parties that completed since.';
   var model = null, before = null;
   var settingsDoc = null, copyDoc = null, countsDoc = null;
   // the counts fields typed on this screen since it was read, path to
@@ -772,6 +781,8 @@
     if (seg === 'assistance') return r.status === 'assistance' || r.assistance;
     if (seg === 'unpaid') return live && r.paid === 'none';
     if (seg === 'unsigned') return live && r.waiver !== 'completed';
+    // a complete party with anyone whose own waiver is not in
+    if (seg === 'nowaiver') return r.status === 'complete' && Number(r.unsigned) > 0;
     if (seg === 'draft') return r.status === 'draft' && !superseded(r, liveMail || {});
     if (seg === 'cancelled') return r.status === 'cancelled';
     if (seg === 'bambino') return r.track === 'bambino';
@@ -910,6 +921,132 @@
     }
     return out + '</div></div>';
   }
+  // every person's own waiver (v22): who has signed, every record the
+  // ship holds, and the signed PDF built here from them
+  function waiversCard(r) {
+    if (!r.waivers) return '';
+    var live = r.status !== 'draft' && r.status !== 'cancelled';
+    var out = '<div class="card"><h3>Waivers</h3><table><tbody>';
+    r.waivers.forEach(function (w) {
+      var state = w.signed ? 'signed' : (w.child && w.guardians.length ? w.guardians.length + ' of 2 guardians' : 'not signed');
+      out += '<tr><td>' + esc(w.first + ' ' + w.last) + (w.child ? ' <span class="tag">child</span>' : '') + '</td>' +
+        '<td class="' + (w.signed ? 'good' : 'bad') + '">' + esc(state) + '</td><td>' +
+        (!w.signed && live ? '<button type="button" class="btn small quiet" data-act="paper" data-i="' + w.i + '">Paper signed</button>' : '') +
+        '</td></tr>';
+    });
+    out += '</tbody></table>';
+    var sigs = r.sigs || [];
+    if (sigs.length) {
+      out += '<details><summary>' + sigs.length + (sigs.length === 1 ? ' record' : ' records') + '</summary><table><thead><tr>' +
+        '<th>For</th><th>Role</th><th>Signer</th><th>At</th><th>By</th><th>From</th></tr></thead><tbody>' +
+        sigs.map(function (x) {
+          return '<tr><td>' + esc(x.first + ' ' + x.last) + '</td><td>' + esc(x.role) + '</td><td>' + esc(x.signer) +
+            '</td><td>' + esc(when(x.at)) + '</td><td>' + esc(String(x.by || '').replace(/^admin:/, '')) + '</td><td>' + esc(x.ip) + '</td></tr>';
+        }).join('') + '</tbody></table></details>';
+    }
+    var owed = r.status === 'complete' && r.waivers.some(function (w) { return !w.signed; });
+    if (sigs.length || owed) {
+      out += '<div class="actions">' +
+        (sigs.length ? '<button type="button" class="btn small" data-act="sign-pdf">View signed waivers (PDF)</button>' : '') +
+        (owed ? '<button type="button" class="btn small quiet" data-act="sign-resend">Send the signing link again</button>' : '') +
+        '</div>';
+    }
+    return out + '</div>';
+  }
+  // the signed PDF: for each person with a drawn signature, the two
+  // pages with it stamped on page 2, then a page of evidence. Paper
+  // records are on the evidence page only: the paper is the signature.
+  // The numbers are page 2's lines in PDF points, the same ones the
+  // signing page lays over its image.
+  var SLOTS = {
+    main: { x: 142, base: 278, h: 30, nx: 192, ny: 250, dx: 398, dy: 250 },
+    other: { x: 280, base: 194, h: 20, nx: 329, ny: 180, dx: 119, dy: 167 }
+  };
+  var pdfLib = null;
+  function loadPdfLib() {
+    if (window.PDFLib) return Promise.resolve(window.PDFLib);
+    if (pdfLib) return pdfLib;
+    pdfLib = new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = '/apps/register/pdf-lib.min.js';
+      sc.onload = function () { res(window.PDFLib); };
+      sc.onerror = function () { pdfLib = null; rej(new Error('could not load pdf-lib')); };
+      document.head.appendChild(sc);
+    });
+    return pdfLib;
+  }
+  // the date the signer saw: the event's local day at the moment of signing
+  function dateOf(at, off) {
+    var t = Date.parse(at);
+    return isNaN(t) ? '' : new Date(t + off * 3600000).toISOString().slice(0, 10);
+  }
+  function signedPdf(r) {
+    return Promise.all([loadPdfLib(), fetch('/apps/register/waiver.pdf').then(function (x) { return x.arrayBuffer(); }), needSettings()]).then(function (got) {
+      var L = got[0], src = got[1];
+      var off = getPath(got[2] || {}, 'event.utc_offset_hours');
+      off = off === undefined || off === null || off === '' ? -5 : Number(off) || 0;
+      return Promise.all([L.PDFDocument.create(), L.PDFDocument.load(src)]).then(function (docs) {
+        var out = docs[0], orig = docs[1];
+        return out.embedFont(L.StandardFonts.Helvetica).then(function (font) {
+          var ink = L.rgb(0.1, 0.16, 0.35);
+          var sigs = r.sigs || [];
+          function stamp(page, slot, s) {
+            var S = SLOTS[slot];
+            page.drawSvgPath(s.mark, { x: S.x, y: S.base + S.h * 0.8, scale: S.h / 150, borderColor: ink, borderWidth: 4 });
+            page.drawText(String(s.signer), { x: S.nx, y: S.ny + 2, size: 10, font: font, color: ink });
+            page.drawText(dateOf(s.at, off), { x: S.dx, y: S.dy + 2, size: 10, font: font, color: ink });
+          }
+          var chain = Promise.resolve();
+          (r.waivers || []).forEach(function (w) {
+            var mine = sigs.filter(function (x) {
+              return x.role !== 'paper' && !!x.child === !!w.child &&
+                String(x.first).toLowerCase() === String(w.first).toLowerCase() &&
+                String(x.last).toLowerCase() === String(w.last).toLowerCase();
+            });
+            if (!mine.length) return;
+            chain = chain.then(function () {
+              return out.copyPages(orig, [0, 1]).then(function (pp) {
+                out.addPage(pp[0]); out.addPage(pp[1]);
+                stamp(pp[1], 'main', mine[0]);
+                if (w.child) {
+                  pp[1].drawText(w.first + ' ' + w.last, { x: 238, y: 210, size: 10, font: font, color: ink });
+                  if (mine[1]) stamp(pp[1], 'other', mine[1]);
+                }
+              });
+            });
+          });
+          return chain.then(function () {
+            var page = out.addPage([612, 792]), y = 750;
+            // evidence is never cut short: a long line wraps at a space
+            function ln(t, size) {
+              var rest = String(t).replace(/[^\x20-\x7e]/g, '?'), first = true;
+              while (first || rest) {
+                var cut = rest.length <= 105 ? rest.length : (rest.lastIndexOf(' ', 105) > 20 ? rest.lastIndexOf(' ', 105) : 105);
+                if (y < 50) { page = out.addPage([612, 792]); y = 750; }
+                page.drawText((first ? '' : '      ') + rest.slice(0, cut), { x: 50, y: y, size: size || 9, font: font });
+                y -= (size || 9) + 5;
+                rest = rest.slice(cut).replace(/^ /, '');
+                first = false;
+              }
+            }
+            ln('Signature records for registration ' + r.id, 13);
+            ln('Document SHA-256: ' + (r.doc || ''));
+            ln('Built ' + new Date().toISOString() + ' from the ship\'s records.');
+            y -= 8;
+            sigs.forEach(function (x, k) {
+              ln((k + 1) + '. ' + x.first + ' ' + x.last + (x.child ? ' (minor)' : '') + ': ' + x.role + ', signed by ' + x.signer, 10);
+              ln('   at ' + x.at + ', by ' + x.by + (x.ip ? ', from ' + x.ip : ''));
+              if (x.ua) ln('   ' + x.ua);
+              if (x.doc) ln('   document ' + x.doc);
+              if (x.consent) ln('   consent: ' + x.consent);
+              y -= 4;
+            });
+            return out.save();
+          });
+        });
+      });
+    });
+  }
   // has an organizer set this party's fee themselves? The roster payload
   // carries the ones that have, so the figure can be shown as a decision
   // rather than a sum.
@@ -987,6 +1124,7 @@
       if (t === 'waitlist') return s === 'waitlist';
       if (t === 'confirmation') return s === 'complete';
       if (t === 'cancelled') return s === 'cancelled';
+      if (t === 'sign') return s === 'complete';
       return true;
     });
   }
@@ -1083,7 +1221,7 @@
       '<dt>Last changed</dt><dd>' + esc(when(r.updated)) + '</dd>' +
       '<dt>Exempt from the caps</dt><dd>' + (r.exempt ? 'yes' : 'no') + '</dd>' +
       (r.prior ? '<dt>Was</dt><dd>' + esc(r.prior) + '</dd>' : '') + '</dl>' + feeByHand(r) + '</div>';
-    out += paymentCard(r) + waiverCard(r) + actionsCard(r) + checkinCard(r) + historyCard(r);
+    out += paymentCard(r) + waiversCard(r) + waiverCard(r) + actionsCard(r) + checkinCard(r) + historyCard(r);
     return out + '</div></div>';
   }
   function addView() {
@@ -1211,6 +1349,16 @@
       '</dd>' +
       '<dt>Unsigned</dt><dd>' + esc(unsigned.length) + ' registrations without a completed waiver</dd>' +
       '</dl><p class="help">Live registrations only, so a draft or a cancelled one is left out.</p></div>';
+    // every walker's own signature, over complete parties
+    var done = all.filter(function (r) { return r.status === 'complete'; });
+    var heads2 = done.reduce(function (n, r) { return n + (Number(r.people) || 0); }, 0);
+    var missing = done.reduce(function (n, r) { return n + (Number(r.unsigned) || 0); }, 0);
+    var parties = done.filter(function (r) { return Number(r.unsigned) > 0; }).length;
+    out += '<div class="card"><h3>Waivers</h3><p><strong>' + esc(heads2 - missing) + '</strong> of ' + esc(heads2) +
+      ' people signed, in complete registrations. ' + esc(parties) + (parties === 1 ? ' party has' : ' parties have') +
+      ' someone still to sign: <a href="#roster" data-act="to-seg" data-seg="nowaiver">waivers missing</a>.</p>' +
+      '<div class="actions"><button type="button" class="btn small" data-act="sign-mail"' + (signMailing ? ' disabled' : '') +
+      '>Send signing links</button></div><p class="help" id="sign-said">' + esc(signSaid || SIGN_WHO) + '</p></div>';
     out += '</div>';
 
     // planned per day per activity, against the actual counts when they
@@ -1443,6 +1591,37 @@
   }
   // press the route until nothing remains, saying how far it is
   var resendSince = {};
+  // the signing links: the ship answers how many are due, an organizer
+  // confirms, then it presses until none remain, as the check-in mail
+  function sendSignMail() {
+    function paint() {
+      var n = document.getElementById('sign-said');
+      if (n) n.textContent = signSaid;
+      var b = document.querySelector('[data-act="sign-mail"]');
+      if (b) b.disabled = signMailing;
+    }
+    return write('/sign-mail', { dry: true }).then(function (d) {
+      var due = Number(d.due) || 0;
+      if (!due) { signSaid = 'Nobody is due a signing link.'; return paint(); }
+      if (!window.confirm('Email the signing link to ' + due + (due === 1 ? ' party?' : ' parties?'))) return;
+      signMailing = true;
+      var sent = 0;
+      function once() {
+        return write('/sign-mail', {}).then(function (r) {
+          sent += Number(r.sent) || 0;
+          signSaid = 'Sent ' + sent + ' of ' + due + (r.failed ? ', ' + r.failed + ' failed' : '') + '.';
+          paint();
+          if ((Number(r.sent) || 0) > 0 && Number(r.remaining) > 0) {
+            return new Promise(function (ok) { setTimeout(ok, 1500); }).then(once);
+          }
+        });
+      }
+      paint();
+      return once();
+    }).then(function () { signMailing = false; paint(); }, function (e) {
+      signMailing = false; signSaid = e.message; paint();
+    });
+  }
   function sendCheckinMail(day, again) {
     var mine = { running: true, sent: 0, failed: 0, remaining: 0 };
     mailing = mine;
@@ -1517,6 +1696,8 @@
     ['email', 'The address the email is going to.', 'm.alvarez@example.com'],
     ['site', 'The address of the public sign-up page.', 'https://…/apps/register/'],
     ['event', 'What the event is called, from Settings.', 'Baby Steps Camino 2026'],
+    ['sign_link', 'The link that opens only the waiver signing page for their party. It can be forwarded.', 'https://…/#sign/a1b2c3d4e5/…'],
+    ['missing', 'Who in the party is still to sign the waiver, by name. Empty when everyone has signed.', 'Bo Silva, Cy Silva'],
   ];
   function mailLegend() {
     return '<div class="card"><h3>Words the ship fills in</h3>' +
@@ -1609,8 +1790,20 @@
       } else {
         out += '<p class="help">This email has no body stored.</p>';
       }
+      var line = by[n].sign_line;
+      if (line) {
+        out += '<label>Added to the end for a party with someone still to sign<textarea data-copy="' + esc(line) + '" rows="2">' +
+          esc(copyDoc[line]) + '</textarea></label>';
+      }
       out += '</div></div><div class="actions"><button type="button" class="btn small" data-act="save-mail" data-mail="' +
-        esc(n) + '">Save this email</button></div></div>';
+        esc(n) + '">Save this email</button>';
+      // the signing links go from here as well as from Reports
+      if (n === 'sign') {
+        out += '<button type="button" class="btn small" data-act="sign-mail"' + (signMailing ? ' disabled' : '') +
+          '>Send signing links</button></div><p class="help" id="sign-said">' + esc(signSaid || SIGN_WHO) + '</p></div>';
+      } else {
+        out += '</div></div>';
+      }
     });
     return out;
   }
@@ -2345,6 +2538,31 @@
       });
     }
     if (a === 'waiver-paper') return act(function () { post({ op: 'waiver-paper' }); });
+    if (a === 'to-seg') { filters.seg = el.getAttribute('data-seg'); return; }
+    if (a === 'paper') {
+      var pi = Number(el.getAttribute('data-i')), pw = ((detail || {}).waivers || [])[pi];
+      if (!pw || !window.confirm('Record a signed paper waiver for ' + pw.first + ' ' + pw.last + '? Keep the paper form.')) return;
+      return act(function () { post({ op: 'paper', i: pi }); });
+    }
+    if (a === 'sign-pdf') {
+      var free = spin(el);
+      var tab = window.open('', '_blank');
+      return signedPdf(detail).then(function (bytes) {
+        free();
+        var url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        if (tab) tab.location = url; else location.href = url;
+        setTimeout(function () { URL.revokeObjectURL(url); }, 600000);
+      }, function (e) { free(); if (tab) tab.close(); say(e.message); });
+    }
+    if (a === 'sign-mail') {
+      var sg = mailGroups(copyDoc || {}).sign || {};
+      var unsaved = [sg.subject, sg.body].some(function (k) { return k && copyWas && String(copyDoc[k]) !== String(copyWas[k]); });
+      if (unsaved) return say('Save the sign email first, so the links go out with your words.');
+      return act(function () { sendSignMail(); });
+    }
+    if (a === 'sign-resend') {
+      return act(function () { post({ op: 'resend', template: 'sign' }); });
+    }
     if (a === 'promote') {
       // the ship does not check a cap on a promotion, by design: an
       // organizer may overfill deliberately. But it should never be an

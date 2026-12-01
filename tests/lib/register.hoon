@@ -125,6 +125,11 @@
 ++  some-intent
   ^-  intent:reg
   [%abcdef0123 t0 t1 'mary@example.com' 'for my mother' ~['healing' 'family'] %hidden 'read out']
+++  some-sig
+  ^-  sig:reg
+  :*  'Ann'  'Lee'  |  %self  'Ann Lee'  'M1 2L3 4'  t0  'pilgrim'
+      '1.2.3.4'  'ua'  'doc'  'I agree'
+  ==
 ++  some-reg
   |=  [id=@ta status=@tas track=@tas n=@ud at=@da]
   ^-  reg:reg
@@ -615,7 +620,7 @@
   =/  known=(list [@t @t])
     :~  ['first' 'x']  ['link' 'x']  ['total' 'x']  ['track' 'x']
         ['people' 'x']  ['position' 'x']  ['day' 'x']  ['email' 'x']
-        ['site' 'x']  ['event' 'x']
+        ['site' 'x']  ['event' 'x']  ['sign_link' 'x']  ['missing' 'x']
     ==
   =/  c=json  starter-copy:reg
   ?.  ?=([%o *] c)  (expect-eq !>('an object') !>(c))
@@ -801,7 +806,7 @@
       sun-ten  |  mass-fri  |  mass-sat  |  mass-sun  |
       holy-hour  |  social-fri  |  social-sat  |  bus  |  trolley  |
     ==
-  =/  row  |=([p=person:reg day=@tas k=@t] ^-(? (gb:reg (en-roster-person:reg p day 0) k)))
+  =/  row  |=([p=person:reg day=@tas k=@t] ^-(? (gb:reg (en-roster-person:reg p day 0 |) k)))
   ::  everything ticked: each field on the days it belongs to, and only those
   =/  all-on=(list [day=@tas k=@t v=?])
     :~  [%fri 'walks' &]   [%fri 'bus' &]       [%fri 'trolley' |]
@@ -990,13 +995,16 @@
 ::
 ++  test-bundle-jam
   =/  b=bundle:reg
-    :*  %2  ~[(some-reg %aaa %complete %full 2 t0)]  starter-settings:reg  starter-copy:reg  [%o ~]
-        `~[some-intent]
+    :*  %3  ~[(some-reg %aaa %complete %full 2 t0)]  starter-settings:reg  starter-copy:reg  [%o ~]
+        `~[some-intent]  `~[[%'abc123def0' a+~[s+'x']]]
     ==
   =/  a=@  (jam-bundle:reg b)
+  =/  b2=bundle-2:reg  [%2 regs.b settings.b copy.b counts.b intents.b]
   ;:  weld
     ::  jam then cue is identity
     (expect-eq !>(`(unit bundle:reg)`[~ b]) !>((cue-bundle:reg a)))
+    ::  a jam from before the signatures reads, and leaves /sigs alone
+    (expect-eq !>(`(unit bundle:reg)`[~ b(sigs ~)]) !>((cue-bundle:reg (jam b2))))
     ::  a truncated atom answers ~ instead of crashing
     (expect-eq !>(`(unit bundle:reg)`~) !>((cue-bundle:reg (rsh [0 1] a))))
     (expect-eq !>(`(unit bundle:reg)`~) !>((cue-bundle:reg 42)))
@@ -1017,8 +1025,10 @@
       waiver   [%paper '' %completed `t0]
       history  ~[[t0 'pilgrim' 'submitted'] [(add t0 ~m5) 'admin:sue' 'edited']]
     ==
-  =/  b=bundle:reg  [%2 ~[r] starter-settings:reg starter-copy:reg [%o ~] `~[some-intent]]
+  =/  sg=json  a+~[(en-sig:reg some-sig)]
+  =/  b=bundle:reg  [%3 ~[r] starter-settings:reg starter-copy:reg [%o ~] `~[some-intent] `~[[%abc123def0 sg]]]
   =/  j=json  (en-bundle:reg b)
+  =/  bad-sigs=json  (put-key j 'sigs' (pairs:enjs:format ~[['nope' a+~]]))
   =/  broke=json
     (pairs:enjs:format ~[['regs' a+~[(pairs:enjs:format ~[['id' s+'oops']])]]])
   =/  back  (de-bundle-why:reg j)
@@ -1033,6 +1043,11 @@
     ::  the JSON round trip is identity, history and check-ins included
     (expect-eq !>(`(unit bundle:reg)`[~ b]) !>((de-bundle:reg j)))
     (expect !>(?=(%& -.back)))
+    ::  without signatures the key is absent, and reads back as ~
+    (expect-eq !>(`(unit bundle:reg)`[~ b(sigs ~)]) !>((de-bundle:reg (en-bundle:reg b(sigs ~)))))
+    (expect-eq !>('bundle: sigs holds something other than a party\'s records') !>((why-of (de-bundle-why:reg bad-sigs))))
+    ::  a record reads back as it went out
+    (expect-eq !>(~[some-sig]) !>((de-sigs:reg sg)))
     ::  a sub-second stamp is not the same noun, and it rounds to the second
     (expect !>(?!(=(fine whole))))
     (expect-eq !>('2026-10-01T12:00:00Z') !>((en-iso:reg sub)))
@@ -1048,7 +1063,7 @@
 ++  test-bundle-docs
   =/  bare=json  (pairs:enjs:format ~[['regs' a+~]])
   =/  got  (de-bundle-why:reg bare)
-  =/  want=bundle:reg  [%2 ~ ~ ~ ~ ~]
+  =/  want=bundle:reg  [%3 ~ ~ ~ ~ ~ ~]
   =/  nulls=json
     %-  pairs:enjs:format
     :~  ['regs' a+~]  ['settings' ~]  ['copy' ~]  ['counts' ~]
@@ -1208,7 +1223,7 @@
   =/  sat=json  (planned:reg ~[r] %sat)
   =/  sun=json  (planned:reg ~[r] %sun)
   =/  n  |=([j=json k=@t] ^-((unit @ud) (gn:reg j k)))
-  =/  row=json  (en-roster-row:reg r %sun)
+  =/  row=json  (en-roster-row:reg r %sun ~)
   =/  folk=(list json)  (ga:reg row 'people')
   ;:  weld
     ::  one at Friday Mass, one at Saturday's, both on Sunday
@@ -1225,7 +1240,7 @@
     ::  the volunteers' card carries that day's Mass and the trolley
     (expect !>((gb:reg (at-n folk 1) 'mass')))
     (expect !>((gb:reg (at-n folk 1) 'trolley')))
-    (expect !>(!(gb:reg (at-n (ga:reg (en-roster-row:reg r %fri) 'people') 1) 'trolley')))
+    (expect !>(!(gb:reg (at-n (ga:reg (en-roster-row:reg r %fri ~) 'people') 1) 'trolley')))
   ==
 ::  +test-waiver-text: the terms, their fingerprint, and the room they
 ::  are allowed. The adoption records the fingerprint, so it has to move
@@ -1272,10 +1287,10 @@
   =/  done=reg:reg  (need (with-checkin:reg full 0 %fri 'pilgrim' t1 |))
   =/  paid-in=reg:reg  (need (with-checkin:reg owing 0 %fri 'admin:Sue' t1 |))
   =/  regs=(list reg:reg)  ~[done paid-in]
-  =/  page=json  (en-checkin-page:reg done `%fri | '')
+  =/  page=json  (en-checkin-page:reg done `%fri | '' ~)
   =/  people=(list json)  (ga:reg page 'people')
   ::  not an event day: nobody is checked, the date to come back is named
-  =/  early=json  (en-checkin-page:reg done ~ | '2026-12-04')
+  =/  early=json  (en-checkin-page:reg done ~ | '2026-12-04' ~)
   ;:  weld
     (expect !>((there-that-day:reg done %fri)))
     (expect !>(!(there-that-day:reg base(people ~[kid]) %fri)))
@@ -1293,7 +1308,7 @@
     (expect-eq !>('') !>((gs:reg early 'day')))
     (expect-eq !>('2026-12-04') !>((gs:reg early 'opens')))
     (expect !>(!(gb:reg (at-n (ga:reg early 'people') 0) 'checked')))
-    (expect !>((gb:reg (en-checkin-page:reg done ~ & '') 'over')))
+    (expect !>((gb:reg (en-checkin-page:reg done ~ & '' ~) 'over')))
   ==
 ++  test-with-checkin
   =/  r=reg:reg  (some-reg %abc123 %complete %full 2 t0)
@@ -1348,8 +1363,8 @@
   =/  r0=reg:reg  (some-reg %abc123 %complete %full 2 t0)
   =/  r1=reg:reg  r0(people ~[p kid], waiver [%stub '' %completed `t0])
   =/  r=reg:reg  (need (with-checkin:reg r1 1 %fri 'admin:Sue' t1 |))
-  =/  fri=json  (en-roster-row:reg r %fri)
-  =/  sun=json  (en-roster-row:reg r %sun)
+  =/  fri=json  (en-roster-row:reg r %fri ~)
+  =/  sun=json  (en-roster-row:reg r %sun ~)
   =/  folk=(list json)  (ga:reg fri 'people')
   =/  ana=json  (at-n folk 0)
   =/  bo=json  (at-n folk 1)
@@ -1582,6 +1597,9 @@
     (expect !>(?=(^ (tpl-ok:reg 'confirmation' pay))))
     (expect !>(!?=(^ (tpl-ok:reg 'cancelled' gone))))
     (expect !>(?=(^ (tpl-ok:reg 'cancelled' done))))
+    (expect !>(!?=(^ (tpl-ok:reg 'sign' done))))
+    (expect !>(?=(^ (tpl-ok:reg 'sign' pay))))
+    (expect !>(?=(^ (tpl-ok:reg 'sign' wl))))
     (expect !>(!?=(^ (tpl-ok:reg 'manage' wl))))
     (expect !>(!?=(^ (tpl-ok:reg 'manage' done))))
     (expect !>(!?=(^ (tpl-ok:reg 'reminder' wl))))
@@ -1714,7 +1732,7 @@
 ++  test-bundle-before-intents
   =/  old=bundle-1:reg
     [%1 ~[(some-reg %abc123def0 %complete %full 2 t0)] [%o ~] [%o ~] [%o ~]]
-  =/  lifted=bundle:reg  [%2 regs.old settings.old copy.old counts.old ~]
+  =/  lifted=bundle:reg  [%3 regs.old settings.old copy.old counts.old ~ ~]
   =/  oldj=json
     %-  pairs:enjs:format
     :~  ['version' (numb:enjs:format 1)]
@@ -1834,5 +1852,93 @@
     (expect-eq !>(`json`~) !>((at (merge-json:reg cur (need (de:json:html '{"fri":{"walk":{"count":null}}}'))) ~['fri' 'walk' 'count'])))
     ::  onto nothing, the sent document is the document
     (expect-eq !>(one) !>((merge-json:reg ~ one)))
+  ==
+::  ==  signatures
+::
+++  sig-for
+  |=  [first=@t last=@t child=? role=@tas signer=@t]
+  ^-  sig:reg
+  =/  g=sig:reg  some-sig
+  g(first first, last last, child child, role role, signer signer)
+++  named
+  |=  [first=@t last=@t child=?]
+  ^-  person:reg
+  =/  q=person:reg  some-person
+  q(first first, last last, child child)
+++  test-signed-people
+  =/  dad=person:reg  (named 'John' 'Smith' |)
+  =/  son=person:reg  (named 'John' 'Smith' |)
+  =/  kid=person:reg  (named 'Amy' 'Smith' &)
+  =/  mom=person:reg  (named 'Jane' 'Smith' |)
+  =/  self  (sig-for 'john' 'SMITH' | %self 'John Smith')
+  =/  g1  (sig-for 'Amy' 'Smith' & %guardian 'Jane Smith')
+  =/  g2  (sig-for 'Amy' 'Smith' & %guardian 'John Smith')
+  =/  g1b  (sig-for 'Amy' 'Smith' & %guardian 'jane smith')
+  =/  pap  (sig-for 'Amy' 'Smith' & %paper 'Amy Smith')
+  ;:  weld
+    ::  an adult's own signature, the name matched case aside
+    (expect-eq !>(~[& |]) !>((signed-people:reg ~[dad mom] ~[self] |)))
+    ::  an adult's paper
+    (expect-eq !>(~[&]) !>((signed-people:reg ~[mom] ~[(sig-for 'Jane' 'Smith' | %paper '')] |)))
+    ::  a child with one guardian is not signed; with two different ones it is
+    (expect-eq !>(~[|]) !>((signed-people:reg ~[kid] ~[g1] |)))
+    (expect-eq !>(~[&]) !>((signed-people:reg ~[kid] ~[g1 g2] |)))
+    ::  the same guardian twice is still one
+    (expect-eq !>(~[|]) !>((signed-people:reg ~[kid] ~[g1 g1b] |)))
+    ::  a child's paper
+    (expect-eq !>(~[&]) !>((signed-people:reg ~[kid] ~[pap] |)))
+    ::  a guardian's record never counts for an adult of the same name
+    (expect-eq !>(~[|]) !>((signed-people:reg ~[(named 'Amy' 'Smith' |)] ~[g1 g2] |)))
+    ::  party paper from before signatures: everyone
+    (expect-eq !>(~[& &]) !>((signed-people:reg ~[dad kid] ~ &)))
+    ::  a rename detaches the signature
+    (expect-eq !>(~[|]) !>((signed-people:reg ~[(named 'Jon' 'Smith' |)] ~[self] |)))
+    ::  father and son of one name: one signature signs the first only
+    (expect-eq !>(~[& |]) !>((signed-people:reg ~[dad son] ~[self] |)))
+    (expect-eq !>(~[& &]) !>((signed-people:reg ~[dad son] ~[self self] |)))
+    (expect-eq !>(0) !>((pairs-of:reg ~)))
+    (expect-eq !>(1) !>((pairs-of:reg ~['a' 'a' 'b'])))
+    (expect-eq !>(2) !>((pairs-of:reg ~['a' 'b' 'a' 'b'])))
+  ==
+++  test-sign-why
+  =/  kid=person:reg  (named 'Amy' 'Smith' &)
+  =/  mom=person:reg  (named 'Jane' 'Smith' |)
+  =/  r=reg:reg  (some-reg %abc123def0 %complete %full 1 t0)
+  =/  r=reg:reg  r(people ~[mom kid])
+  =/  ok-self  (sig-for 'Jane' 'Smith' | %self 'Jane Smith')
+  =/  ok-g  (sig-for 'Amy' 'Smith' & %guardian 'Jane Smith')
+  =/  tag
+    |=  u=(unit [code=@ud tag=@t why=@t])
+    ^-  @t
+    ?~(u '' tag.u.u)
+  ;:  weld
+    (expect-eq !>('') !>((tag (sign-why:reg r ~ ok-self 'doc'))))
+    (expect-eq !>('') !>((tag (sign-why:reg r ~ ok-g 'doc'))))
+    (expect-eq !>('person') !>((tag (sign-why:reg r ~ ok-self(first 'Joan') 'doc'))))
+    (expect-eq !>('role') !>((tag (sign-why:reg r ~ ok-self(role %guardian) 'doc'))))
+    (expect-eq !>('role') !>((tag (sign-why:reg r ~ ok-g(role %self) 'doc'))))
+    (expect-eq !>('stale') !>((tag (sign-why:reg r ~ ok-self 'other'))))
+    (expect-eq !>('mark') !>((tag (sign-why:reg r ~ ok-self(mark '<script>') 'doc'))))
+    (expect-eq !>('mark') !>((tag (sign-why:reg r ~ ok-self(mark '') 'doc'))))
+    (expect-eq !>('consent') !>((tag (sign-why:reg r ~ ok-self(consent '') 'doc'))))
+    (expect-eq !>('signed') !>((tag (sign-why:reg r ~[ok-self] ok-self 'doc'))))
+    (expect-eq !>('twice') !>((tag (sign-why:reg r ~[ok-g] ok-g(signer 'JANE smith') 'doc'))))
+    (expect-eq !>('') !>((tag (sign-why:reg r ~[ok-g] ok-g(signer 'Bob Smith') 'doc'))))
+    (expect-eq !>('signed') !>((tag (sign-why:reg r ~[ok-g ok-g(signer 'Bob')] ok-g(signer 'Cy') 'doc'))))
+    ::  paper is taken even for someone signed: an extra record, not an error
+    (expect-eq !>('') !>((tag (sign-why:reg r ~[ok-self] ok-self(role %paper, mark '', consent '') 'doc'))))
+  ==
+++  test-sign-bits
+  =/  big=@t  (crip (reap 16.385 '1'))
+  ;:  weld
+    (expect !>((ok-mark:reg 'M10 20.5L-3 4 l1 2 m0 0')))
+    (expect !>(!(ok-mark:reg big)))
+    (expect !>(!(ok-mark:reg 'M1 1 Z')))
+    (expect-eq !>(16) !>((met 3 (sign-token:reg 'abc'))))
+    (expect !>(!=((sign-token:reg 'abc') (sign-token:reg 'abd'))))
+    ::  sha-256 as sha256sum prints it
+    %+  expect-eq
+      !>('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+    !>((pdf-hash:reg [/application/pdf (as-octs:mimes:html 'abc')]))
   ==
 --

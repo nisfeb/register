@@ -262,7 +262,12 @@
     'next.draft.title', 'next.draft.body',
     'manage.closed', 'manage.pay_more', 'manage.cancel.confirm', 'stub.banner',
     'checkin.early', 'checkin.over', 'checkin.gone', 'checkin.solo.body', 'checkin.solo.button',
-    'checkin.done', 'checkin.nobody', 'checkin.slow', 'spirit.error'];
+    'checkin.done', 'checkin.nobody', 'checkin.slow', 'spirit.error',
+    'checkin.waiver.yes', 'checkin.waiver.no', 'checkin.unsigned', 'checkin.sign',
+    'sign.title', 'sign.intro', 'sign.status', 'sign.button', 'sign.signed', 'sign.sign', 'sign.guardians',
+    'sign.share', 'sign.copied', 'sign.pdf', 'sign.for', 'sign.printed', 'sign.minor', 'sign.date', 'sign.pad',
+    'sign.clear', 'sign.consent', 'sign.submit', 'sign.back', 'sign.who', 'sign.someone', 'sign.already',
+    'sign.sole', 'sign.done', 'sign.need'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
     'August', 'September', 'October', 'November', 'December'];
 
@@ -654,6 +659,7 @@
         cutoff: dateWords(getPath(status, 'window.change_cutoff'))
       }) + '</p>';
       if (!status.changes_open) out += '<div class="card soft"><p>' + tx('manage.closed') + '</p></div>';
+      if (manageWas === 'complete') out += '<div id="sign-box"></div>';
     }
     out += '<div id="error"></div>';
     // 1. how we reach you. First, because the draft saves only once an
@@ -772,7 +778,8 @@
         first: String((people[0] || {}).first || '').trim() || who(people[0], 0),
         email: (r.contact || {}).email,
         summary: partyWords(people, r.track)
-      }) + '<p><a class="btn quiet" href="#manage/' + esc(rid) + '/' + esc(token) + '">' + tx('manage.title') + '</a></p>';
+      }) + '<div id="sign-box"></div>' +
+        '<p><a class="btn quiet" href="#manage/' + esc(rid) + '/' + esc(token) + '">' + tx('manage.title') + '</a></p>';
     }
     else if (s === 'cancelled') out = block('cancelled');
     else out = block('draft');
@@ -866,27 +873,182 @@
         tx('checkin.early', { day: weekdayWords(c.opens), date: dateWords(c.opens) }) + '</p></div>';
     }
     var here = people.filter(function (p) { return p.checked; });
-    if (people.length === 1) {
-      if (here.length) return out + '<div class="card"><p class="done">' + tx('checkin.done') + '</p></div>';
-      return out + '<div class="card"><p>' + tx('checkin.solo.body', { first: String(people[0].first || '').trim() || who(people[0], 0) }) + '</p>' +
-        '<p class="actions"><button type="button" class="btn big" data-act="checkin">' + tx('checkin.solo.button') + '</button></p></div>';
+    // every name carries its waiver, so a volunteer at the start reading
+    // this screen sends anyone unsigned to the paper table. Signing is
+    // offered here, never required: the ship checks in the unsigned too.
+    signBack = '#checkin/' + rid + '/' + token;
+    var unsigned = people.some(function (p) { return p.signed === false; });
+    var offer = unsigned ? '<p class="help">' + tx('checkin.unsigned') + '</p><p class="actions"><a class="btn quiet" href="#sign/' +
+      esc(rid) + '/' + esc(token) + '">' + tx('checkin.sign') + '</a></p>' : '';
+    function waiverOf(p) {
+      if (p.signed === true) return '<span class="ok">' + tx('checkin.waiver.yes') + '</span>';
+      if (p.signed === false) return '<span class="bad">' + tx('checkin.waiver.no') + '</span>';
+      return '';
     }
-    if (here.length === people.length) return out + '<div class="card"><p class="done">' + tx('checkin.done') + '</p></div>';
+    function nameOf(p) {
+      return esc(who(p, p.i)) + (p.checked ? ' <span class="note">' + esc(clockWords(p.at)) + '</span>' : '');
+    }
+    if (here.length === people.length) {
+      return out + '<div class="card"><p class="done">' + tx('checkin.done') + '</p><div class="signs">' +
+        people.map(function (p) { return '<div class="sign-row"><span>' + nameOf(p) + '</span>' + waiverOf(p) + '</div>'; }).join('') +
+        '</div>' + offer + '</div>';
+    }
+    if (people.length === 1) {
+      return out + '<div class="card"><p>' + tx('checkin.solo.body', { first: String(people[0].first || '').trim() || who(people[0], 0) }) + '</p>' +
+        '<div class="signs"><div class="sign-row"><span>' + nameOf(people[0]) + '</span>' + waiverOf(people[0]) + '</div></div>' +
+        '<p class="actions"><button type="button" class="btn big" data-act="checkin">' + tx('checkin.solo.button') + '</button></p>' + offer + '</div>';
+    }
     out += '<div class="card"><p>' + tx('checkin.group.body') + '</p>';
     people.forEach(function (p) {
       out += '<label class="check' + (p.checked ? ' off' : '') + '"><input type="checkbox" data-here="' + p.i + '"' +
-        (p.checked ? ' checked disabled' : '') + '><span>' + esc(who(p, p.i)) +
-        (p.checked ? ' <span class="note">' + esc(clockWords(p.at)) + '</span>' : '') + '</span></label>';
+        (p.checked ? ' checked disabled' : '') + '><span>' + nameOf(p) + ' ' + waiverOf(p) + '</span></label>';
     });
     if (here.length) {
       out += '<p class="help">' + tx('checkin.done.some', { names: joinWords(here.map(function (p) { return who(p, p.i); })) }) + '</p>';
     }
-    out += '<p class="actions"><button type="button" class="btn big" data-act="checkin">' + tx('checkin.group.button') + '</button></p></div>';
+    out += '<p class="actions"><button type="button" class="btn big" data-act="checkin">' + tx('checkin.group.button') + '</button></p>' + offer + '</div>';
     return out;
   }
   function checkinFixture() {
     return { status: 'complete', day: 'fri', over: false, opens: '',
-      people: [{ i: 0, first: 'Ana', last: 'Silva', checked: true, at: status.now }, { i: 1, first: 'Bo', last: 'Silva', checked: false, at: null }] };
+      people: [{ i: 0, first: 'Ana', last: 'Silva', checked: true, at: status.now, signed: true },
+        { i: 1, first: 'Bo', last: 'Silva', checked: false, at: null, signed: true },
+        { i: 2, first: 'Cy', last: 'Silva', checked: false, at: null, signed: false }] };
+  }
+
+  // ---- every walker signs the waiver ----
+  // #sign/<rid>/<token>[/<i>]. The token is the party's manage token or
+  // its sign token; either opens only this. The ship says who has signed
+  // and decides it again on every signature: the page only draws.
+  var signing = null;         // what GET /waivers answered for the open party
+  var signBack = '';          // the check-in page this signing came from, if it did
+  var pad = null;             // the signature being drawn: { d: path, last: [x, y] }
+  var PAGE = '/apps/register/';
+  function signName(p) { return (String(p.first || '').trim() + ' ' + String(p.last || '').trim()).trim(); }
+  function signUrl() {
+    return (signing && signing.link) || (location.origin + PAGE + '#sign/' + rid + '/' + token);
+  }
+  function signCount(people) { return people.filter(function (p) { return p.signed; }).length; }
+  function signList(d) {
+    var people = d.people || [];
+    var out = '<h1>' + tx('sign.title') + '</h1><div id="error"></div>';
+    if (d.status === 'cancelled' || d.status === 'draft') return out + '<div class="card soft"><p>' + tx('checkin.gone') + '</p></div>';
+    out += '<p>' + tx('sign.intro') + '</p>';
+    var n = signCount(people);
+    if (n === people.length) out += '<div class="card"><p class="done">' + tx('sign.done') + '</p></div>';
+    else out += '<p class="help">' + tx('sign.status', { signed: n, total: people.length }) + '</p>';
+    out += '<div class="card signs">';
+    people.forEach(function (p) {
+      var state = p.signed ? '<span class="ok">' + tx('sign.signed') + '</span>'
+        : '<a class="btn small" href="#sign/' + esc(rid) + '/' + esc(token) + '/' + p.i + '">' + tx('sign.sign') + '</a>';
+      var more = !p.signed && p.child && (p.guardians || []).length
+        ? ' <span class="note">' + tx('sign.guardians', { n: p.guardians.length }) + '</span>' : '';
+      out += '<div class="sign-row"><span>' + esc(signName(p)) + more + '</span>' + state + '</div>';
+    });
+    out += '</div><p class="actions"><button type="button" class="btn quiet" data-act="sign-share">' + tx('sign.share') + '</button></p>' +
+      '<p class="help"><a href="' + PAGE + 'waiver.pdf" target="_blank" rel="noopener">' + tx('sign.pdf') + '</a></p>';
+    if (signBack === '#checkin/' + rid + '/' + token) out += '<p class="actions"><a class="btn" href="' + esc(signBack) + '">' + tx('sign.back') + '</a></p>';
+    return out;
+  }
+  // where a signature lands on page 2, in PDF points with the origin at
+  // the bottom left, from the form's own lines. admin.js stamps the PDF
+  // with the same numbers.
+  var SLOTS = {
+    main: { x: 142, base: 278, h: 30, nx: 192, ny: 250, dx: 398, dy: 250 },
+    other: { x: 280, base: 194, h: 20, nx: 329, ny: 180, dx: 119, dy: 167 }
+  };
+  function stampSvg(slot, mark, name, date, minor) {
+    var S = SLOTS[slot], k = S.h / 150, top = 792 - S.base - S.h * 0.8;
+    function text(x, y, v) {
+      return '<text x="' + x + '" y="' + (792 - y) + '" font-size="10" font-family="Helvetica, Arial, sans-serif">' + esc(v) + '</text>';
+    }
+    return '<svg class="stamp" viewBox="0 0 612 792" aria-hidden="true">' +
+      '<path d="' + esc(mark) + '" transform="translate(' + S.x + ' ' + top + ') scale(' + k + ')" fill="none" stroke="#1a2a5a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>' +
+      text(S.nx, S.ny, name) + text(S.dx, S.dy, dateWords(date)) + (minor ? text(238, 208, minor) : '') + '</svg>';
+  }
+  function pages(stamp) {
+    return '<div class="waiver-pages"><img src="' + PAGE + 'waiver-1.png" alt="Waiver, page 1" width="1275" height="1650">' +
+      '<div class="page2"><img src="' + PAGE + 'waiver-2.png" alt="Waiver, page 2" width="1275" height="1650">' + (stamp || '') + '</div></div>';
+  }
+  function signForm(d, i) {
+    var p = (d.people || [])[i];
+    var out = '<p><a href="#sign/' + esc(rid) + '/' + esc(token) + '">' + tx('sign.back') + '</a></p>' +
+      '<h1>' + tx('sign.for', { name: signName(p) }) + '</h1>' + pages() +
+      '<p class="help"><a href="' + PAGE + 'waiver.pdf" target="_blank" rel="noopener">' + tx('sign.pdf') + '</a></p>' +
+      '<div class="card">';
+    if (p.child) {
+      var had = (p.guardians || []).map(function (g) { return String(g).toLowerCase(); });
+      out += '<p><b>' + tx('sign.minor') + ':</b> ' + esc(signName(p)) + '</p>';
+      if (had.length) out += '<p class="help">' + tx('sign.already', { names: joinWords(p.guardians) }) + '</p>';
+      out += '<p><b>' + tx('sign.who', { child: signName(p) }) + '</b></p>';
+      (d.people || []).forEach(function (q) {
+        if (q.child || had.indexOf(signName(q).toLowerCase()) >= 0) return;
+        out += '<label class="check"><input type="radio" name="sign-who" value="' + esc(signName(q)) + '"><span>' + esc(signName(q)) + '</span></label>';
+      });
+      out += '<label class="check"><input type="radio" name="sign-who" value=""><span>' + tx('sign.someone') + '</span></label>' +
+        '<label class="field" id="sign-other-box" hidden>' + tx('sign.printed') + '<input type="text" id="sign-other" maxlength="200" autocomplete="name"></label>' +
+        '<p class="help">' + tx('sign.sole') + '</p>';
+    } else {
+      out += '<p><b>' + tx('sign.printed') + ':</b> ' + esc(signName(p)) + '</p>';
+    }
+    out += '<p><b>' + tx('sign.date') + ':</b> ' + esc(dateWords(d.date)) + '</p>' +
+      '<p class="help">' + tx('sign.pad') + '</p>' +
+      '<canvas id="sig-pad" class="sig-pad" width="600" height="150"></canvas>' +
+      '<p><button type="button" class="btn quiet small" data-act="sign-clear">' + tx('sign.clear') + '</button></p>' +
+      check('sign-consent', 'sign.consent', false) +
+      '<p class="actions"><button type="button" class="btn big" data-act="sign-submit" data-i="' + i + '">' + tx('sign.submit') + '</button></p></div>';
+    return '<div id="error"></div>' + out;
+  }
+  function signDone(d, p, slot, mark, signer) {
+    return '<h1>' + tx('sign.for', { name: signName(p) }) + '</h1><div class="card"><p class="done">' + tx('sign.signed') + '</p></div>' +
+      pages(stampSvg(slot, mark, signer, d.date, p.child ? signName(p) : '')) +
+      '<p class="actions"><a class="btn" href="#sign/' + esc(rid) + '/' + esc(token) + '">' + tx('sign.back') + '</a></p>';
+  }
+  // the pad keeps the strokes as an SVG path in its own 600 by 150 box,
+  // whole numbers only, which is all the ship takes
+  function padInit() {
+    var c = document.getElementById('sig-pad');
+    if (!c || editing) return;
+    var ctx = c.getContext('2d');
+    ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1a2a5a';
+    pad = { d: '', last: null, down: false };
+    function at(ev) {
+      var r = c.getBoundingClientRect();
+      return [Math.round(Math.max(0, Math.min(600, (ev.clientX - r.left) * 600 / r.width))),
+        Math.round(Math.max(0, Math.min(150, (ev.clientY - r.top) * 150 / r.height)))];
+    }
+    c.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault();
+      if (pad.d.length > 16000) return;
+      c.setPointerCapture(ev.pointerId);
+      var q = at(ev);
+      pad.down = true; pad.last = q;
+      pad.d += 'M' + q[0] + ' ' + q[1] + 'l1 0';
+      ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(q[0] + 1, q[1]); ctx.stroke();
+    });
+    c.addEventListener('pointermove', function (ev) {
+      if (!pad.down || pad.d.length > 16000) return;
+      var q = at(ev);
+      if (Math.abs(q[0] - pad.last[0]) + Math.abs(q[1] - pad.last[1]) < 3) return;
+      ctx.beginPath(); ctx.moveTo(pad.last[0], pad.last[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      pad.d += 'L' + q[0] + ' ' + q[1];
+      pad.last = q;
+    });
+    function up() { pad.down = false; }
+    c.addEventListener('pointerup', up);
+    c.addEventListener('pointercancel', up);
+  }
+  // the line on #next and #manage: how many have signed, and the button
+  function signBox() {
+    var el = document.getElementById('sign-box');
+    if (!el || editing || !rid || !token) return;
+    var gen = routeGen;
+    api('/reg/' + rid + '/waivers?t=' + encodeURIComponent(token)).then(function (d) {
+      if (gen !== routeGen) return;
+      var people = d.people || [], n = signCount(people);
+      el.innerHTML = '<div class="card"><p>' + tx('sign.status', { signed: n, total: people.length }) + '</p>' +
+        (n < people.length ? '<p><a class="btn" href="#sign/' + esc(rid) + '/' + esc(token) + '">' + tx('sign.button') + '</a></p>' : '') + '</div>';
+    }).catch(function () { });
   }
 
   // ---- edit mode, the owner's alone ----
@@ -1278,6 +1440,7 @@
           }
           lastReg = r;
           render(nextStep(r));
+          signBox();
         }).catch(function (e) {
           leaving = null;
           if (gen !== routeGen) return;
@@ -1290,6 +1453,22 @@
         return api('/reg/' + rid + '/checkin?t=' + encodeURIComponent(token)).then(function (c) {
           if (gen !== routeGen) return;
           render(checkinPage(c));
+        }).catch(function (e) {
+          if (gen !== routeGen) return;
+          render('<div id="error"></div>'); showError(e.message);
+        });
+      }
+      if (parts[0] === 'sign' && parts[1] && parts[2]) {
+        rid = parts[1]; token = parts[2]; mode = 'sign';
+        var who = parts[3] === undefined ? -1 : Number(parts[3]);
+        render(loading());
+        return api('/reg/' + rid + '/waivers?t=' + encodeURIComponent(token)).then(function (d) {
+          if (gen !== routeGen) return;
+          signing = d;
+          var p = (d.people || [])[who];
+          if (!p || p.signed || d.status === 'cancelled' || d.status === 'draft') return render(signList(d));
+          render(signForm(d, who));
+          padInit();
         }).catch(function (e) {
           if (gen !== routeGen) return;
           render('<div id="error"></div>'); showError(e.message);
@@ -1313,6 +1492,7 @@
           // opening every card's boxes again
           sameAs = sameFrom(model.people);
           render(form(model));
+          signBox();
         }).catch(function (e) {
           if (gen !== routeGen) return;
           render('<div id="error"></div>'); showError(e.message);
@@ -1364,6 +1544,12 @@
   }
   function onChange(ev) {
     if (editing) return;
+    if (ev.target.name === 'sign-who') {
+      var ob = document.getElementById('sign-other-box');
+      if (ob) ob.hidden = ev.target.value !== '';
+      return;
+    }
+    if (ev.target.getAttribute('data-k') === 'sign-consent') return;
     var sk = ev.target.getAttribute('data-spirit');
     if (sk) { spirit[sk] = ev.target.value; return; }
     var el = ev.target, k = el.getAttribute('data-k');
@@ -1532,6 +1718,41 @@
         leaving = null;
         showError(e.message);
       });
+    }
+    else if (act2 === 'sign-clear') {
+      var cv = document.getElementById('sig-pad');
+      if (cv) cv.getContext('2d').clearRect(0, 0, 600, 150);
+      if (pad) pad.d = '';
+    }
+    else if (act2 === 'sign-share') {
+      var url = signUrl();
+      var copied = function () { showError(t('sign.copied')); };
+      if (navigator.share) navigator.share({ title: t('sign.title'), url: url }).catch(function () { });
+      else if (navigator.clipboard) navigator.clipboard.writeText(url).then(copied, function () { window.prompt('', url); });
+      else window.prompt('', url);
+    }
+    else if (act2 === 'sign-submit') {
+      var si = Number(el.getAttribute('data-i'));
+      var sp = ((signing || {}).people || [])[si];
+      if (!sp) return;
+      var signer = signName(sp);
+      if (sp.child) {
+        var pick = view.querySelector('input[name="sign-who"]:checked');
+        signer = !pick ? '' : (pick.value || String((document.getElementById('sign-other') || {}).value || '').trim());
+      }
+      var agreed = (view.querySelector('[data-k="sign-consent"]') || {}).checked;
+      showError('');
+      if (!pad || !pad.d || !signer || !agreed) return showError(t('sign.need'));
+      var mark = pad.d, slot = sp.child && (sp.guardians || []).length ? 'other' : 'main';
+      var freeSign = spin(el);
+      post('/reg/' + rid + '/sign-person?t=' + encodeURIComponent(token), {
+        first: sp.first, last: sp.last, role: sp.child ? 'guardian' : 'self',
+        signer: signer, mark: mark, doc: signing.doc, consent: true
+      }).then(function (d) {
+        signing.people = d.people;
+        render(signDone(signing, sp, slot, mark, signer));
+        window.scrollTo(0, 0);
+      }).catch(function (e) { freeSign(); showError(e.message); });
     }
     else if (act2 === 'resend') {
       var freeResend = spin(el);

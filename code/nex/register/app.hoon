@@ -7,6 +7,8 @@
 ::    /requests/<id>       the ephemeral request fibers
 ::    /regs/<rid>          one registration       [/register %reg], retention on
 ::    /intents/<id>        one pilgrim in spirit  [/register %intent], retention on
+::    /sigs/<rid>          a party's signatures, a JSON array only ever
+::                         appended to, retention on
 ::    /settings.json       the event: fees, caps, window, providers
 ::    /copy.json           every string the pilgrim reads
 ::    /counts.json         actual counts per day per activity
@@ -14,6 +16,7 @@
 ::    /tr/last  /tr/log    the last writer outcome, the audit ring of 2000
 ::    the three pages and the manifests laid fresh on every load, not %fall
 ::    the PWA assets (sw.js, manifest.json, the two icons) the same way
+::    the waiver PDF, its two page images and pdf-lib the same way
 ::
 ::  ROADS ARE NEXUS-RELATIVE. A desk-installed app cannot learn its own
 ::  absolute path, so every road is [%| up lane], where up is the number
@@ -48,6 +51,10 @@
 /&  favicon   favicon.png
 /&  icon-192  icon-192.png
 /&  icon-512  icon-512.png
+/&  waiver-pdf  waiver.pdf
+/&  waiver-1    waiver-1.png
+/&  waiver-2    waiver-2.png
+/&  pdf-lib     pdf-lib.min.js
 =<  ^-  nexus:nexus
     |%
     ++  on-load
@@ -84,11 +91,16 @@
           [%over %& [/ %'favicon.png'] [[/ %mime] favicon]]
           [%over %& [/ %'icon-192.png'] [[/ %mime] icon-192]]
           [%over %& [/ %'icon-512.png'] [[/ %mime] icon-512]]
+          [%over %& [/ %'waiver.pdf'] [[/ %mime] waiver-pdf]]
+          [%over %& [/ %'waiver-1.png'] [[/ %mime] waiver-1]]
+          [%over %& [/ %'waiver-2.png'] [[/ %mime] waiver-2]]
+          [%over %& [/ %'pdf-lib.min.js'] [[/ %mime] pdf-lib]]
           [%fall %& [/ %'main.sig'] [[/ %sig] ~]]
           [%fall %& [/ %'web.sig'] [[/ %sig] ~]]
           [%fall %| /requests empty-dir:loader]
           [%fall %| /regs empty-dir:loader]
           [%fall %| /intents empty-dir:loader]
+          [%fall %| /sigs empty-dir:loader]
           [%fall %| /tr empty-dir:loader]
           [%fall %| /beacon empty-dir:loader]
           [%fall %& [/ %'settings.json'] [[/ %json] starter-settings:reg]]
@@ -187,6 +199,7 @@
   ?:  =('set-notes' op)  (do-set-notes jon)
   ?:  =('add' op)  (do-add jon)
   ?:  =('checkin' op)  (do-checkin jon)
+  ?:  =('sign' op)  (do-sign jon)
   ::  a barrier changes nothing: the writer takes one poke at a time, so
   ::  its taking this one means every poke sent before it has applied
   ?:  =('barrier' op)  (pure:m |)
@@ -784,6 +797,7 @@
 ++  mail-link
   |=  [site=@t tpl=@t r=reg:reg]
   ^-  @t
+  ?:  =('sign' tpl)  (sign-link site r)
   =/  route=@t
     ?:  =('checkin' tpl)  'checkin'
     ?:  ?|(=('promoted' tpl) =('assistance_declined' tpl) =('reminder' tpl))  'next'
@@ -839,6 +853,8 @@
   =/  from=@t  (gs:reg mj 'from')
   =/  to=@t  email.contact.r
   =/  site=@t  (site-url sj)
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.r)
+  =/  missing=@t  (missing-names r sigs)
   ::  everything a template may name. The legend on the Emails page is
   ::  this list; if a variable is added here it belongs there too.
   =/  all=(list [@t @t])
@@ -850,9 +866,17 @@
         ['track' (gs:reg cj ?:(=(%bambino track.r) 'track.bambino' 'track.full'))]
         ['people' (crip (a-co:co (lent people.r)))]
         ['event' (gs:reg (gj:reg sj 'event') 'name')]
+        ['sign_link' (sign-link site r)]
+        ['missing' missing]
     ==
   =/  raws=@t  (gs:reg cj (rap 3 ~['email.' tpl '.subject']))
-  =/  rawb=@t  (gs:reg cj (rap 3 ~['email.' tpl '.body']))
+  ::  the morning's link carries the signing link too, for a party with
+  ::  someone still to sign. Its own key, so an organizer's edited body
+  ::  still gets it.
+  =/  rawb=@t
+    =/  b=@t  (gs:reg cj (rap 3 ~['email.' tpl '.body']))
+    ?.  &(=('checkin' tpl) !=('' missing))  b
+    (rap 3 ~[b '\0a\0a' (gs:reg cj 'email.checkin.sign_line')])
   =/  subj=@t
     ?:  =('' raws)  (rap 3 ~['no copy for email.' tpl '.subject'])
     (fill:reg raws all)
@@ -1040,6 +1064,27 @@
   ?:  &(=('POST' meth) ?=([%api %reg @ %edit ~] suffix))         (serve-edit eyre-id s2 tok jon 'pilgrim')
   ?:  &(=('POST' meth) ?=([%api %reg @ %cancel ~] suffix))       (serve-cancel eyre-id s2 tok jon 'pilgrim')
   ?:  &(=('POST' meth) ?=([%api %reg @ %sign ~] suffix))         (serve-sign eyre-id s2 tok jon)
+  ?:  &(=('GET' meth) ?=([%api %reg @ %waivers ~] suffix))       (serve-waivers eyre-id s2 tok)
+  ?:  &(=('POST' meth) ?=([%api %reg @ %'sign-person' ~] suffix))
+    ::  who signed from where: the proxy's address when there is one
+    =/  xff=(unit @t)  (get-header:http 'x-forwarded-for' header-list.request.req)
+    =/  ip=@t
+      ?^  xff  (end [3 200] u.xff)
+      ::  scot renders .127.0.0.1; the record keeps the plain address
+      %+  rsh  [3 1]
+      ?-  -.address.req
+        %ipv4  (scot %if +.address.req)
+        %ipv6  (scot %is +.address.req)
+      ==
+    =/  ua=@t  (end [3 400] (fall (get-header:http 'user-agent' header-list.request.req) ''))
+    (serve-sign-person eyre-id s2 tok jon ip ua)
+  ::  the waiver the pilgrims sign, and its two pages as images
+  ?:  &(=('GET' meth) ?=([%'waiver.pdf' ~] suffix))
+    (serve-asset eyre-id %'waiver.pdf' 'application/pdf' 'public, max-age=3600' ~)
+  ?:  &(=('GET' meth) ?=([%'waiver-1.png' ~] suffix))
+    (serve-asset eyre-id %'waiver-1.png' 'image/png' 'public, max-age=3600' ~)
+  ?:  &(=('GET' meth) ?=([%'waiver-2.png' ~] suffix))
+    (serve-asset eyre-id %'waiver-2.png' 'image/png' 'public, max-age=3600' ~)
   ?:  &(=('POST' meth) ?=([%api %reg @ %pay ~] suffix))          (serve-pay eyre-id s2 tok jon)
   ?:  &(=('POST' meth) ?=([%api %reg @ %assist ~] suffix))        (serve-ask-assist eyre-id s2 tok)
   ::  where Stripe sends the pilgrim back, and where it tells the ship
@@ -1097,6 +1142,9 @@
     ?.(owner (send-login eyre-id '/apps/register/admin') (serve-file eyre-id %'admin.html'))
   ?:  &(=('GET' meth) ?=([%'admin.css' ~] suffix))               (own (serve-file eyre-id %'admin.css'))
   ?:  &(=('GET' meth) ?=([%'admin.js' ~] suffix))                (own (serve-file eyre-id %'admin.js'))
+  ?:  &(=('GET' meth) ?=([%'pdf-lib.min.js' ~] suffix))
+    (own (serve-asset eyre-id %'pdf-lib.min.js' 'text/javascript; charset=utf-8' 'no-cache' ~))
+  ?:  &(=('POST' meth) ?=([%api %admin %'sign-mail' ~] suffix))  (own (act (serve-sign-mail eyre-id jon admin-by)))
   ?:  &(=('GET' meth) ?=([%api %admin %regs ~] suffix))          (own (serve-regs eyre-id))
   ?:  &(=('GET' meth) ?=([%api %admin %reg @ ~] suffix))         (own (serve-admin-reg eyre-id s3))
   ?:  &(=('POST' meth) ?=([%api %admin %reg @ ~] suffix))        (own (act (serve-admin-act eyre-id s3 jon admin-by)))
@@ -1832,11 +1880,18 @@
   ^-  form:m
   ;<  s=settings:reg  bind:m  (read-settings 1)
   ;<  regs=(list reg:reg)  bind:m  (load-regs 1)
+  ;<  all=(map @ta json)  bind:m  (load-sigs 1)
   ;<  now=@da  bind:m  get-time:io
   =/  c=counts:reg  (tally:reg s regs now)
+  =/  row
+    |=  r=reg:reg
+    ^-  json
+    =/  ok=(list ?)  (signed-of r all)
+    %+  put-keys  (en-row:reg r (fees-total:reg s r) (position-of:reg regs r))
+    ~[['unsigned' (en-num:reg (lent (skip ok |=(o=? o))))]]
   %^  send-json  eyre-id  200
   %-  pairs:enjs:format
-  :~  ['regs' a+(turn regs |=(r=reg:reg (en-row:reg r (fees-total:reg s r) (position-of:reg regs r))))]
+  :~  ['regs' a+(turn regs row)]
       :-  'counts'
       %-  pairs:enjs:format
       :~  ['full' (en-num:reg full.c)]  ['bambino' (en-num:reg bambino.c)]
@@ -1867,8 +1922,13 @@
   ?~  cur  (send-err eyre-id 404 'no such registration')
   ;<  s=settings:reg  bind:m  (read-settings 1)
   ;<  regs=(list reg:reg)  bind:m  (load-regs 1)
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.u.cur)
   %^  send-json  eyre-id  200
-  (en-reg:reg u.cur (fees-total:reg s u.cur) (position-of:reg regs u.cur))
+  %+  put-keys  (en-reg:reg u.cur (fees-total:reg s u.cur) (position-of:reg regs u.cur))
+  :~  ['waivers' (en-sign-people:reg u.cur sigs)]
+      ['sigs' a+(turn sigs en-sig:reg)]
+      ['doc' s+(pdf-hash:reg waiver-pdf)]
+  ==
 ::  +serve-admin-act: an organizer's action on one registration, named
 ::  by op. Each op's status rule is checked here, so the page gets a
 ::  409 with a reason rather than a silent refusal in the ring.
@@ -1895,6 +1955,9 @@
   ?:  &(=('pay' op) !?=(?(%check %cash %other) meth))
     (send-err eyre-id 400 'method: check, cash or other')
   ?:  &(=('waiver-paper' op) !(active:reg r))  (send-err eyre-id 409 'not active')
+  ?:  &(=('paper' op) !(active:reg r))  (send-err eyre-id 409 'not active')
+  ?:  &(=('paper' op) !(lth (fall (gn:reg jon 'i') 999) (lent people.r)))
+    (send-err eyre-id 400 'i: no such person in this party')
   ?:  &(=('owed' op) !(active:reg r))  (send-err eyre-id 409 'not active')
   ::  Checked here, like the payment method above, so the organizer gets
   ::  a reason rather than a silent refusal in the ring. And because the
@@ -1924,6 +1987,14 @@
       ==
     ?:  =('waiver-paper' op)
       `(pairs:enjs:format ~[['op' s+'set-waiver'] ['rid' s+id.r] ['by' s+by]])
+    ::  one person's paper waiver, which an organizer has in hand
+    ?:  =('paper' op)
+      =/  p=person:reg  (snag (fall (gn:reg jon 'i') 0) people.r)
+      :-  ~
+      %+  en-sign-op  id.r
+      :*  first.p  last.p  child.p  %paper  (rap 3 ~[first.p ' ' last.p])  ''
+          *@da  by  ''  ''  (pdf-hash:reg waiver-pdf)  ''
+      ==
     ?:  =('refund' op)
       `(pairs:enjs:format ~[['op' s+'refund'] ['rid' s+id.r] ['by' s+by] ['note' s+(gs:reg jon 'note')]])
     ?:  =('exempt' op)
@@ -2271,6 +2342,18 @@
     =/  ikeep=(set @ta)  (sy (turn u.intents.b |=(i=intent:reg id.i)))
     (skip ~(tap in ihere) |=(i=@ta (~(has in ikeep) i)))
   ;<  ~  bind:m  (cull-each 0 /intents idoomed)
+  ::  the signatures only when the bundle carries them. They are
+  ::  evidence: without wipe a party's records are the union of the
+  ::  ship's and the bundle's, so a restore never loses one signed
+  ::  since the backup. With wipe the ship becomes the bundle.
+  ;<  shad=(map @ta json)  bind:m  (load-sigs 0)
+  ;<  ~  bind:m  (restore-sigs wipe shad (fall sigs.b ~))
+  =/  sdoomed=(list @ta)
+    ?~  sigs.b  ~
+    ?.  wipe  ~
+    =/  skeep=(set @ta)  (sy (turn u.sigs.b |=([k=@ta *] k)))
+    (skip ~(tap in ~(key ^by shad)) |=(i=@ta (~(has in skeep) i)))
+  ;<  ~  bind:m  (cull-each 0 /sigs sdoomed)
   =/  culled=@ud  (lent doomed)
   =/  wrote=@t  (crip (a-co:co (lent regs.b)))
   =/  gone=@t  (crip (a-co:co culled))
@@ -2280,6 +2363,7 @@
     %+  rap  3
     :~  'restored '  wrote  ' registrations, culled '  gone
         '; intentions '  ?~(intents.b 'left alone' (rap 3 ~['restored ' iwrote ', culled ' igone]))
+        '; signatures '  ?~(sigs.b 'left alone' (rap 3 ~['restored ' (crip (a-co:co (lent u.sigs.b))) ' parties, culled ' (crip (a-co:co (lent sdoomed)))]))
     ==
   ;<  ~  bind:m  (note-rid 'restore' & why by '')
   (pure:m &)
@@ -2377,7 +2461,8 @@
   ;<  cj=json  bind:m  (read-json (rf up / %'copy.json'))
   ;<  nj=json  bind:m  (read-json (rf up / %'counts.json'))
   ;<  ins=(list intent:reg)  bind:m  (load-intents up)
-  (pure:m [%2 regs (mask:reg sj) cj nj `(newest-first:reg ins)])
+  ;<  all=(map @ta json)  bind:m  (load-sigs up)
+  (pure:m [%3 regs (mask:reg sj) cj nj `(newest-first:reg ins) `~(tap by all)])
 ::  +serve-export: the four downloads
 ::
 ++  serve-export
@@ -2461,6 +2546,9 @@
         ::  null for a bundle from before the intentions: a restore of it
         ::  leaves the ship's own alone
         ['intents' ?~(intents.b ~ (en-num:reg (lent u.intents.b)))]
+        ::  null for a bundle from before the signatures, which a
+        ::  restore leaves alone
+        ['sigs' ?~(sigs.b ~ (en-num:reg (lent u.sigs.b)))]
         ['confirm' s+confirm]
     ==
   =/  said=@t  (fall (get-key:kv:html-utils 'confirm' args) '')
@@ -2553,7 +2641,9 @@
   =/  day=(unit @tas)  (event-day:reg days offset.s now)
   =/  over=?  (event-over:reg days offset.s now)
   =/  opens=@t  (next-event-day:reg days offset.s now)
-  (send-json eyre-id 200 (en-checkin-page:reg u.cur day over opens))
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.u.cur)
+  =/  ok=(list ?)  (signed-people:reg people.u.cur sigs (party-paper:reg u.cur))
+  (send-json eyre-id 200 (en-checkin-page:reg u.cur day over opens ok))
 ::  +serve-self-checkin: the pilgrim checks in the people named by
 ::  index. Only adds, never undoes: taking a check-in back is the
 ::  volunteers' and the organizers' to do. A party that is not complete
@@ -2584,6 +2674,12 @@
   =/  bad=?  (lien `(list (unit @ud))`idx |=(i=(unit @ud) ?~(i & (gte u.i n))))
   ?:  bad  (send-err eyre-id 400 'people: name who is here, by index')
   ?:  (gth (lent idx) 20)  (send-err eyre-id 400 'people: too many')
+  ::  a person with no signed waiver checks in like anyone else. The
+  ::  page answered shows each name with its waiver, and the volunteers
+  ::  at the start send the unsigned to the paper table (sneagan,
+  ::  2026-11-30: signing is offered here, not required).
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.u.cur)
+  =/  ok=(list ?)  (signed-people:reg people.u.cur sigs (party-paper:reg u.cur))
   =/  want=(list @ud)  (murn `(list (unit @ud))`idx |=(i=(unit @ud) i))
   =/  items=(list json)
     %+  turn  want
@@ -2604,7 +2700,7 @@
     ?~  want  u.cur
     =/  next=(unit reg:reg)  (with-checkin:reg u.cur i.want u.day 'pilgrim' now |)
     $(want t.want, u.cur ?~(next u.cur u.next))
-  (send-json eyre-id 200 (en-checkin-page:reg r day over opens))
+  (send-json eyre-id 200 (en-checkin-page:reg r day over opens ok))
 ::  +serve-checkin-mail: the morning's links. Complete parties with
 ::  nobody checked in that day yet, and no line saying the link went
 ::  out, unless `again`. At most a hundred a press (twenty-five when live); the page presses
@@ -2658,7 +2754,7 @@
   =/  pace=@dr  ?:(live ~s0..8000 ~s0)
   =/  batch=(list reg:reg)  (scag ?:(live 25 100) due)
   =/  left=@ud  (sub (lent due) (lent batch))
-  ;<  sent=@ud  bind:m  (mail-each batch mark day-word by pace 0 0)
+  ;<  sent=@ud  bind:m  (mail-each batch 'checkin' mark day-word by pace 0 0)
   %^  send-json  eyre-id  200
   %-  pairs:enjs:format
   :~  ['sent' (en-num:reg sent)]
@@ -2673,7 +2769,7 @@
 ::  for the send, then the history line
 ::
 ++  mail-each
-  |=  [batch=(list reg:reg) mark=@t day=@t by=@t pace=@dr sent=@ud bad=@ud]
+  |=  [batch=(list reg:reg) tpl=@t mark=@t day=@t by=@t pace=@dr sent=@ud bad=@ud]
   =/  m  (fiber:fiber:nexus ,@ud)
   ^-  form:m
   ?~  batch  (pure:m sent)
@@ -2684,15 +2780,15 @@
   ::  once the setting is fixed; nothing here has been marked as sent.
   ?:  (gte bad 3)  (pure:m sent)
   =/  r=reg:reg  i.batch
-  ;<  got=[ok=? subj=@t]  bind:m  (send-mail r 'checkin' mark (mail-vars r 0 day) by)
+  ;<  got=[ok=? subj=@t]  bind:m  (send-mail r tpl mark (mail-vars r 0 day) by)
   ;<  ~  bind:m  ?:(=(~s0 pace) (pure:(fiber:fiber:nexus ,~) ~) (sleep:io pace))
   ::  a send that did not go out gets no history line, so the next
   ::  press of the button picks it up again
-  ?.  ok.got  (mail-each t.batch mark day by pace sent +(bad))
+  ?.  ok.got  (mail-each t.batch tpl mark day by pace sent +(bad))
   =/  line=json
     (pairs:enjs:format ~[['op' s+'mail-sent'] ['rid' s+id.r] ['what' s+mark] ['by' s+by]])
   ;<  err2=(unit tang)  bind:m  (poke-writer line)
-  (mail-each t.batch mark day by pace ?^(err2 sent +(sent)) 0)
+  (mail-each t.batch tpl mark day by pace ?^(err2 sent +(sent)) 0)
 ++  serve-checkin-roster
   |=  [eyre-id=@ta day=@t]
   =/  m  (fiber:fiber:nexus ,~)
@@ -2701,6 +2797,7 @@
   ?~  want  (send-err eyre-id 400 'day: fri, sat or sun')
   ;<  now=@da  bind:m  get-time:io
   ;<  regs=(list reg:reg)  bind:m  (load-regs 1)
+  ;<  all=(map @ta json)  bind:m  (load-sigs 1)
   ;<  cj=json  bind:m  (read-json (rf 1 / %'counts.json'))
   =/  shown=(list reg:reg)  (skip regs |=(r=reg:reg =(%draft status.r)))
   =/  rows=(list reg:reg)  (sort shown by-last)
@@ -2708,7 +2805,7 @@
   %-  pairs:enjs:format
   :~  ['day' s+u.want]
       ['now' (en-time:reg now)]
-      ['rows' a+(turn rows |=(r=reg:reg (en-roster-row:reg r u.want)))]
+      ['rows' a+(turn rows |=(r=reg:reg (en-roster-row:reg r u.want (signed-of r all))))]
       ['planned' (planned:reg rows u.want)]
       ['expected' (en-num:reg (checkin-expected:reg rows u.want))]
       ['done' (en-num:reg (checkin-done:reg rows u.want))]
@@ -2766,6 +2863,18 @@
     =/  row=json
       (pairs:enjs:format ~[['rid' s+rid] ['i' (en-num:reg i)] ['why' s+why]])
     (apply-checkins regs day by t.items done [row bad])
+  ::  a paper waiver the volunteer took goes in before the check-in, so
+  ::  a queue drained later lands both in one order
+  ;<  ~  bind:m
+    =/  n  (fiber:fiber:nexus ,~)
+    ?.  &((gb:reg it 'paper') !(gb:reg it 'undo'))  (pure:n ~)
+    =/  p=person:reg  (snag (need at) people:(need cur))
+    =/  ps=sig:reg
+      :*  first.p  last.p  child.p  %paper  (rap 3 ~[first.p ' ' last.p])  ''
+          *@da  by  ''  ''  (pdf-hash:reg waiver-pdf)  ''
+      ==
+    ;<  *  bind:n  (poke-writer (en-sign-op id:(need cur) ps))
+    (pure:n ~)
   =/  pk=json
     %-  pairs:enjs:format
     :~  ['op' s+'checkin']  ['rid' s+rid]  ['i' (en-num:reg (need at))]
@@ -2861,6 +2970,239 @@
   ;<  ~  bind:m  (write-reg 0 u.next |)
   ;<  ~  bind:m  (note-rid 'checkin' & u.want by rid)
   (pure:m &)
+::  ==  signatures
+::  docs/superpowers/plans/2026-11-30-register-waiver-signatures.md
+::
+::  +read-sigs: a party's records; none when there is no file yet
+::
+++  read-sigs
+  |=  [up=@ud rid=@ta]
+  =/  m  (fiber:fiber:nexus ,(list sig:reg))
+  ^-  form:m
+  ;<  j=json  bind:m  (read-json (rf up /sigs rid))
+  (pure:m (de-sigs:reg j))
+::  +load-sigs: every party's records as stored, by rid
+::
+::  ponytail: one read of the whole /sigs dir per roster load. If the
+::  roster slows by a fifth on the production copy, keep an index.
+::
+++  load-sigs
+  |=  up=@ud
+  =/  m  (fiber:fiber:nexus ,(map @ta json))
+  ^-  form:m
+  ;<  vw=view:nexus  bind:m  (peek:io (rv up /sigs) ~)
+  ?.  ?=([%ball *] vw)  (pure:m ~)
+  ?~  fil.ball.vw  (pure:m ~)
+  %-  pure:m
+  %-  malt
+  %+  murn  ~(tap by contents.u.fil.ball.vw)
+  |=  [nam=@ta c=[=sang:tarball gain=? bang=(unit tang)]]
+  ^-  (unit [@ta json])
+  =/  j=(unit json)  (mole |.(!<(json (need-vase:tarball sang.c))))
+  ?~(j ~ `[nam u.j])
+++  signed-of
+  |=  [r=reg:reg all=(map @ta json)]
+  ^-  (list ?)
+  (signed-people:reg people.r (de-sigs:reg (~(gut by all) id.r ~)) (party-paper:reg r))
+::  +put-sigs: a party's records, fresh with retention on, or over the
+::  ones there
+::
+++  put-sigs
+  |=  [up=@ud rid=@ta j=json fresh=?]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  road=road:tarball  (rf up /sigs rid)
+  ?.  fresh  (over:io road [[/ %json] j])
+  ;<  *  bind:m  (make-gained-soft:io road |+[[[/ %json] j] ~])
+  (pure:m ~)
+::  +restore-sigs: each party's records from a bundle
+::
+++  restore-sigs
+  |=  [wipe=? had=(map @ta json) l=(list [@ta json])]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ?~  l  (pure:m ~)
+  =/  [rid=@ta new=json]  i.l
+  =/  old=(unit json)  (~(get by had) rid)
+  =/  keep=(list json)  ?.(&(?=(^ old) ?=([%a *] u.old)) ~ p.u.old)
+  =/  more=(list json)  ?.(?=([%a *] new) ~ p.new)
+  =/  both=json
+    ?:  wipe  new
+    a+(weld keep (skip more |=(x=json (lien keep |=(y=json =(x y))))))
+  ;<  ~  bind:m  (put-sigs 0 rid both ?=(~ old))
+  (restore-sigs wipe had t.l)
+++  put-keys
+  |=  [j=json kv=(list [@t json])]
+  ^-  json
+  ?.  ?=([%o *] j)  j
+  [%o (~(gas by p.j) kv)]
+::  +sign-link: the link that opens only the signing page
+::
+++  sign-link
+  |=  [site=@t r=reg:reg]
+  ^-  @t
+  (rap 3 ~[site '/apps/register/#sign/' id.r '/' (sign-token:reg token.r)])
+::  +missing-names: who is still to sign, for a template
+::
+++  missing-names
+  |=  [r=reg:reg sigs=(list sig:reg)]
+  ^-  @t
+  =/  ok=(list ?)  (signed-people:reg people.r sigs (party-paper:reg r))
+  =/  names=(list @t)
+    =/  ps=(list person:reg)  people.r
+    |-  ^-  (list @t)
+    ?~  ps  ~
+    =/  rest  $(ps t.ps, ok ?~(ok ~ t.ok))
+    ?:  ?~(ok | i.ok)  rest
+    [(rap 3 ~[first.i.ps ' ' last.i.ps]) rest]
+  ?~  names  ''
+  (rap 3 [i.names (turn t.names |=(t=@t (cat 3 ', ' t)))])
+::  +en-sign-op: the writer's poke for one record
+::
+++  en-sign-op
+  |=  [rid=@ta s=sig:reg]
+  ^-  json
+  (put-keys (en-sig:reg s) ~[['op' s+'sign'] ['rid' s+rid]])
+::  +with-signer: the registration the signing page names, opened by
+::  its manage token or its sign token. Answers which: only the manage
+::  token is shown the sign link, so a forwarded link stays a signing
+::  link. A party with no token is never opened, since the sign token
+::  of '' would be anyone's.
+::
+++  with-signer
+  |=  [rid=@t tok=@t]
+  =/  m  (fiber:fiber:nexus ,(unit [r=reg:reg manage=?]))
+  ^-  form:m
+  ?.  (ok-rid:reg rid)  (pure:m ~)
+  ?:  =('' tok)  (pure:m ~)
+  ;<  cur=(unit reg:reg)  bind:m  (find-reg 1 `@ta`rid)
+  ?~  cur  (pure:m ~)
+  ?:  =('' token.u.cur)  (pure:m ~)
+  ?:  =(tok token.u.cur)  (pure:m `[u.cur &])
+  ?:  =(tok (sign-token:reg token.u.cur))  (pure:m `[u.cur |])
+  (pure:m ~)
+::  +serve-waivers: the signing page's party
+::
+++  serve-waivers
+  |=  [eyre-id=@ta rid=@t tok=@t]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  ;<  got=(unit [r=reg:reg manage=?])  bind:m  (with-signer rid tok)
+  ?~  got  (send-err eyre-id 404 'no such registration')
+  =/  r=reg:reg  r.u.got
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.r)
+  ;<  now=@da  bind:m  get-time:io
+  ;<  sj=json  bind:m  (read-json (rf 1 / %'settings.json'))
+  =/  s=settings:reg  (de-settings:reg sj)
+  %^  send-json  eyre-id  200
+  %-  pairs:enjs:format
+  :~  ['status' s+status.r]
+      ['doc' s+(pdf-hash:reg waiver-pdf)]
+      ::  the day the signature is dated, where the event is
+      ['date' s+(local-date:reg offset.s now)]
+      ['people' (en-sign-people:reg r sigs)]
+      ['link' ?.(manage.u.got ~ s+(sign-link (site-url sj) r))]
+  ==
+::  +serve-sign-person: one person's signature from the signing page.
+::  The page names the person, the role, the signer and the mark. The
+::  ship names the child flag, the consent sentence it shows, the time
+::  and where it came from. A self signer is the person's own name.
+::
+++  serve-sign-person
+  |=  [eyre-id=@ta rid=@t tok=@t jon=json ip=@t ua=@t]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  coded  |=([code=@ud why=@t tag=@t] (send-json eyre-id code (pairs:enjs:format ~[['error' s+why] ['code' s+tag]])))
+  ;<  got=(unit [r=reg:reg manage=?])  bind:m  (with-signer rid tok)
+  ?~  got  (send-err eyre-id 404 'no such registration')
+  =/  r=reg:reg  r.u.got
+  ?:  ?=(?(%cancelled %draft) status.r)  (coded 409 'this registration is not active' 'gone')
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.r)
+  ;<  raw-cj=json  bind:m  (read-json (rf 1 / %'copy.json'))
+  =/  first=@t  (gs:reg jon 'first')
+  =/  last=@t  (gs:reg jon 'last')
+  =/  who=(list person:reg)  (skim people.r |=(p=person:reg (name-is:reg p first last)))
+  ?~  who  (coded 404 'no such person in this party' 'person')
+  =/  role=@t  (gs:reg jon 'role')
+  ::  paper is a volunteer's, never the page's
+  =/  rt=@tas  ?:(?=(?(%self %guardian) role) role %$)
+  =/  s=sig:reg
+    :*  first.i.who  last.i.who  child.i.who  rt
+        ?:  =(%self rt)  (rap 3 ~[first.i.who ' ' last.i.who])
+        (end [3 200] (gs:reg jon 'signer'))
+        (gs:reg jon 'mark')  *@da  'pilgrim'  ip  ua  (gs:reg jon 'doc')
+        ?.  (gb:reg jon 'consent')  ''
+        (gs:reg (with-starter:reg raw-cj) 'sign.consent')
+    ==
+  =/  why  (sign-why:reg r sigs s (pdf-hash:reg waiver-pdf))
+  ?^  why  (coded code.u.why why.u.why tag.u.why)
+  ;<  err=(unit tang)  bind:m  (poke-writer (en-sign-op id.r s))
+  ?^  err  (send-err eyre-id 500 'the writer refused the poke')
+  ::  read back after a barrier: the writer checks again, and a second
+  ::  guardian signing on another phone at the same moment may have won
+  ;<  *  bind:m  (poke-writer (pairs:enjs:format ~[['op' s+'barrier']]))
+  ;<  after=(list sig:reg)  bind:m  (read-sigs 1 id.r)
+  ?.  (lien after |=(x=sig:reg =(x s(at at.x))))
+    (coded 409 'the ship did not take the signature: reload the page' 'lost')
+  %^  send-json  eyre-id  200
+  (pairs:enjs:format ~[['ok' b+&] ['people' (en-sign-people:reg r after)]])
+::  +do-sign: one record appended to the party's /sigs/<rid>. The route
+::  checked it, and the writer checks again against the tree as it is.
+::
+++  do-sign
+  |=  jon=json
+  =/  m  (fiber:fiber:nexus ,?)
+  ^-  form:m
+  =/  rid=@ta  (rid-of jon)
+  ;<  now=@da  bind:m  get-time:io
+  ;<  cur=(unit reg:reg)  bind:m  (find-reg 0 rid)
+  ?~  cur  (refuse 'sign' 'no such registration')
+  ;<  sj=json  bind:m  (read-json (rf 0 /sigs rid))
+  =/  have=(list json)  ?:(?=([%a *] sj) p.sj ~)
+  =/  s=sig:reg
+    :*  (gs:reg jon 'first')  (gs:reg jon 'last')  (gb:reg jon 'child')
+        `@tas`(gs:reg jon 'role')  (end [3 200] (gs:reg jon 'signer'))
+        (gs:reg jon 'mark')  now  (by-of jon)  (end [3 200] (gs:reg jon 'ip'))
+        (end [3 400] (gs:reg jon 'ua'))  (gs:reg jon 'doc')  (gs:reg jon 'consent')
+    ==
+  =/  why  (sign-why:reg u.cur (de-sigs:reg sj) s (pdf-hash:reg waiver-pdf))
+  ?^  why  (refuse 'sign' why.u.why)
+  ;<  ~  bind:m  (put-sigs 0 rid a+(snoc have (en-sig:reg s)) !?=([%a *] sj))
+  ;<  ~  bind:m  (note-rid 'sign' & (rap 3 ~[role.s ': ' first.s ' ' last.s]) by.s rid)
+  (pure:m &)
+::  +serve-sign-mail: the signing links. Complete parties with someone
+::  still to sign and no line saying the link went out. Twenty-five a
+::  press when live, a hundred in stub mode, paced and stopped as the
+::  morning links are (+serve-checkin-mail); the page presses until
+::  none remain. With dry, only how many are due.
+::
+++  serve-sign-mail
+  |=  [eyre-id=@ta jon=json by=@t]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  mark=@t  'email.sign'
+  ;<  regs=(list reg:reg)  bind:m  (load-regs 1)
+  ;<  all=(map @ta json)  bind:m  (load-sigs 1)
+  ;<  sj=json  bind:m  (read-json (rf 1 / %'settings.json'))
+  =/  due=(list reg:reg)
+    %+  skim  (sort regs by-last)
+    |=  r=reg:reg
+    ?&  =(%complete status.r)
+        !(levy (signed-of r all) |=(o=? o))
+        !(lien history.r |=(st=step:reg =(mark what.st)))
+    ==
+  ?:  (gb:reg jon 'dry')
+    (send-json eyre-id 200 (pairs:enjs:format ~[['due' (en-num:reg (lent due))]]))
+  =/  live=?  =(%live mode:(de-settings:reg sj))
+  =/  pace=@dr  ?:(live ~s0..8000 ~s0)
+  =/  batch=(list reg:reg)  (scag ?:(live 25 100) due)
+  ;<  sent=@ud  bind:m  (mail-each batch 'sign' mark '' by pace 0 0)
+  %^  send-json  eyre-id  200
+  %-  pairs:enjs:format
+  :~  ['sent' (en-num:reg sent)]
+      ['failed' (en-num:reg (sub (lent batch) (min sent (lent batch))))]
+      ['remaining' (en-num:reg (sub (lent due) (lent batch)))]
+  ==
 ::  +serve-resend-template: one template, by hand, to one registration.
 ::  The subject is filled and noted in the ring, so a rehearsal reads
 ::  what would go out. Never a body: a body carries the manage link.
@@ -2876,6 +3218,7 @@
     ?|  =('confirmation' tpl)  =('manage' tpl)  =('promoted' tpl)
         =('assistance_approved' tpl)  =('assistance_declined' tpl)
         =('reminder' tpl)  =('cancelled' tpl)  =('checkin' tpl)
+        =('sign' tpl)
         ::  the wait-list email goes out by itself on a wait-listed
         ::  submit, which left it the one template an organizer could
         ::  rewrite and never once see
@@ -2886,6 +3229,10 @@
   ::  and that it would be true of this registration
   =/  untrue=(unit @t)  (tpl-ok:reg tpl r)
   ?^  untrue  (send-err eyre-id 409 u.untrue)
+  ::  a signing link with nobody left to sign would name nobody
+  ;<  sigs=(list sig:reg)  bind:m  (read-sigs 1 id.r)
+  ?:  &(=('sign' tpl) =('' (missing-names r sigs)))
+    (send-err eyre-id 409 'sign: everyone in the party has signed')
   ;<  raw-cj=json  bind:m  (read-json (rf 1 / %'copy.json'))
   ;<  regs=(list reg:reg)  bind:m  (load-regs 1)
   ;<  now=@da  bind:m  get-time:io
@@ -2905,7 +3252,9 @@
   ::  a check-in link sent by hand counts as sent, so the morning press
   ::  does not send it again
   ;<  err2=(unit tang)  bind:m
-    ?.  =('checkin' tpl)  (pure:(fiber:fiber:nexus ,(unit tang)) ~)
+    ::  and a signing link sent by hand counts as sent, so the press
+    ::  that sends them all does not send this party a second
+    ?.  |(=('checkin' tpl) =('sign' tpl))  (pure:(fiber:fiber:nexus ,(unit tang)) ~)
     (poke-writer (pairs:enjs:format ~[['op' s+'mail-sent'] ['rid' s+id.r] ['what' s+mark] ['by' s+'admin']]))
   ?^  err2  (send-err eyre-id 500 'the writer refused the poke')
   %^  send-json  eyre-id  200

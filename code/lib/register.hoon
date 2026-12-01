@@ -167,8 +167,32 @@
 ::  the ship alone: restoring an old backup must not take away what has
 ::  arrived since. [~ ~] is a bundle that really holds none.
 ::
-+$  bundle    [%2 regs=(list reg) settings=json copy=json counts=json intents=(unit (list intent))]
+::  sigs is a unit for the same reason: a bundle from before the
+::  signatures leaves the ship's /sigs alone. Each entry is a party's
+::  /sigs/<rid> document as it stands, carried whole.
+::
++$  bundle    [%3 regs=(list reg) settings=json copy=json counts=json intents=(unit (list intent)) sigs=(unit (list [@ta json]))]
++$  bundle-2  [%2 regs=(list reg) settings=json copy=json counts=json intents=(unit (list intent))]
 +$  bundle-1  [%1 regs=(list reg) settings=json copy=json counts=json]
+::  +$sig: one signature, a record in the party's /sigs/<rid>, a JSON
+::  array the writer only ever appends to. It names the person as the
+::  party named them when they signed, so a rename detaches it.
+::  docs/superpowers/plans/2026-11-30-register-waiver-signatures.md
+::
++$  sig
+  $:  first=@t
+      last=@t
+      child=?
+      role=@tas                                 ::  %self %guardian %paper
+      signer=@t                                 ::  the printed name
+      mark=@t                                   ::  an SVG path, 600 by 150
+      at=@da
+      by=@t
+      ip=@t
+      ua=@t
+      doc=@t                                    ::  sha-256 of the PDF shown
+      consent=@t                                ::  the sentence ticked
+  ==
 ::  the settings the code reads. Everything else in settings.json (the
 ::  organizations, the provider credentials) stays JSON.
 ::
@@ -710,6 +734,153 @@
   |=  [p=person first=@t last=@t]
   ^-  ?
   &(=((low first.p) (low first)) =((low last.p) (low last)))
+::  ==  signatures
+::
+::  +sets-for: how many people of this name and age the records satisfy.
+::  An adult: each self or paper record. A child: each paper record, and
+::  each pair of guardian records whose signers differ.
+::
+++  sets-for
+  |=  [p=person sigs=(list sig)]
+  ^-  @ud
+  =/  mine=(list sig)
+    (skim sigs |=(s=sig &(=(child.s child.p) (name-is p first.s last.s))))
+  =/  paper=@ud  (lent (skim mine |=(s=sig =(%paper role.s))))
+  ?.  child.p  (add paper (lent (skim mine |=(s=sig =(%self role.s)))))
+  =/  g=(list @t)
+    (turn (skim mine |=(s=sig =(%guardian role.s))) |=(s=sig (low signer.s)))
+  (add paper (pairs-of g))
+::  +pairs-of: the most pairs of two different signers these make
+::
+++  pairs-of
+  |=  g=(list @t)
+  ^-  @ud
+  =/  n=@ud  (lent g)
+  =/  top=@ud  (roll (turn g |=(a=@t (lent (skim g |=(b=@t =(a b)))))) max)
+  ?:((gth (mul 2 top) n) (sub n top) (div n 2))
+::  +signed-people: for each person in order, signed or not. Two people
+::  of one name and age need two sets, claimed in party order as
+::  +name-claims claims check-ins. A party whose waiver an organizer
+::  marked paper before signatures existed counts as signed throughout.
+::
+++  signed-people
+  |=  [people=(list person) sigs=(list sig) paper=?]
+  ^-  (list ?)
+  =/  seen=(list person)  ~
+  |-  ^-  (list ?)
+  ?~  people  ~
+  =/  k=@ud
+    (lent (skim seen |=(q=person &(=(child.q child.i.people) (same-person q i.people)))))
+  :-  |(paper (lth k (sets-for i.people sigs)))
+  $(people t.people, seen [i.people seen])
+++  party-paper  |=(r=reg ^-(? =(%paper method.waiver.r)))
+::  +sign-token: the token that opens only the signing page, so a link
+::  forwarded to the rest of the party cannot edit or cancel
+::
+++  sign-token  |=(tok=@t ^-(@t (hex-of (shax (cat 3 tok 'sign')) 16)))
+::  +ok-mark: a drawn signature as the page sends it, moves and lines
+::  in whole or decimal numbers, at most 16 KB
+::
+++  ok-mark
+  |=  t=@t
+  ^-  ?
+  ?:  |(=('' t) (gth (met 3 t) 16.384))  |
+  %+  levy  (trip t)
+  |=(c=@ |(&((gte c '0') (lte c '9')) (lien "MLml .-" |=(d=@ =(c d)))))
+::  +pdf-hash: sha-256 of a file, as sha256sum prints it
+::
+++  pdf-hash
+  |=  m=mime
+  ^-  @t
+  (crip ((x-co:co 64) (rev 3 32 (shay p.q.m q.q.m))))
+::  +en-sig: a record, whole
+::
+++  en-sig
+  |=  s=sig
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['first' s+first.s]  ['last' s+last.s]  ['child' b+child.s]
+      ['role' s+role.s]  ['signer' s+signer.s]  ['mark' s+mark.s]
+      ['at' (en-time at.s)]  ['by' s+by.s]  ['ip' s+ip.s]  ['ua' s+ua.s]
+      ['doc' s+doc.s]  ['consent' s+consent.s]
+  ==
+::  +de-sigs: a party's records. One that does not read is skipped
+::  rather than failing the party: the file holds evidence, and the
+::  backup carries it whole whatever this makes of it.
+::
+++  de-sigs
+  |=  jon=json
+  ^-  (list sig)
+  %+  murn  ?:(?=([%a *] jon) p.jon ~)
+  |=  j=json
+  ^-  (unit sig)
+  ?.  ?=([%o *] j)  ~
+  =/  at=(unit @da)  (gt j 'at')
+  ?~  at  ~
+  =/  role=@t  (gs j 'role')
+  ?.  (one-of role ~['self' 'guardian' 'paper'])  ~
+  :-  ~
+  :*  (gs j 'first')  (gs j 'last')  (gb j 'child')  `@tas`role
+      (gs j 'signer')  (gs j 'mark')  u.at  (gs j 'by')  (gs j 'ip')
+      (gs j 'ua')  (gs j 'doc')  (gs j 'consent')
+  ==
+::  +en-sign-people: the party as the signing page and the backoffice
+::  read it: each person, signed or not, and for a child the guardians
+::  who have signed so far
+::
+++  en-sign-people
+  |=  [r=reg sigs=(list sig)]
+  ^-  json
+  =/  ok=(list ?)  (signed-people people.r sigs (party-paper r))
+  :-  %a
+  =/  i=@ud  0
+  |-  ^-  (list json)
+  ?~  people.r  ~
+  =/  p=person  i.people.r
+  =/  g=(list json)
+    %+  murn  sigs
+    |=  s=sig
+    ^-  (unit json)
+    ?.  &(=(%guardian role.s) child.p child.s (name-is p first.s last.s))  ~
+    `s+signer.s
+  :_  $(people.r t.people.r, ok ?~(ok ~ t.ok), i +(i))
+  %-  pairs:enjs:format
+  :~  ['i' (en-num i)]  ['first' s+first.p]  ['last' s+last.p]
+      ['child' b+child.p]  ['signed' b+?~(ok | i.ok)]  ['guardians' a+g]
+  ==
+::  +sign-why: why the writer would refuse this signature, or ~. The
+::  route asks the same, so the page hears the reason.
+::
+++  sign-why
+  |=  [r=reg sigs=(list sig) s=sig want=@t]
+  ^-  (unit [code=@ud tag=@t why=@t])
+  =/  them=(list person)
+    (skim people.r |=(p=person (name-is p first.s last.s)))
+  ?~  them  `[404 'person' 'no such person in this party']
+  =/  p=person  i.them
+  =/  n=@ud  (lent (skim `(list person)`them |=(q=person =(child.q child.p))))
+  ?.  =(child.p child.s)  `[400 'role' 'the party changed: reload']
+  ?.  ?|  =(%paper role.s)
+          &(=(%self role.s) !child.p)
+          &(=(%guardian role.s) child.p)
+      ==
+    `[400 'role' 'role: self for an adult, guardian for a child']
+  ?.  =(doc.s want)  `[409 'stale' 'the waiver changed: reload the page']
+  ?:  =(%paper role.s)  ~
+  ?.  (ok-mark mark.s)  `[400 'mark' 'mark: draw a signature']
+  ?:  =('' consent.s)  `[400 'consent' 'consent: tick the box']
+  ?:  =('' signer.s)  `[400 'signer' 'signer: type your name']
+  ?:  (gte (sets-for p sigs) n)  `[409 'signed' 'already signed']
+  ?.  =(%guardian role.s)  ~
+  =/  mine=@ud
+    %-  lent
+    %+  skim  sigs
+    |=  x=sig
+    ?&  =(%guardian role.x)  child.x  (name-is p first.x last.x)
+        =((low signer.x) (low signer.s))
+    ==
+  ?:  (gte mine n)  `[409 'twice' 'a second guardian must sign, not the same one']
+  ~
 ::  +merge-json: b laid over a. Objects merge key by key, all the way
 ::  down; anything else in b, null included, replaces what a had.
 ::
@@ -972,6 +1143,9 @@
     ~
   ?:  =('cancelled' tpl)
     ?.  =(%cancelled status.r)  `'cancelled: their registration is not cancelled'
+    ~
+  ?:  =('sign' tpl)
+    ?.  =(%complete status.r)  `'sign: their registration is not complete'
     ~
   ~
 ::  +socials-ok: ~, or the social that is sold out
@@ -1357,7 +1531,7 @@
 ::  page that says come back then.
 ::
 ++  en-checkin-page
-  |=  [r=reg day=(unit @tas) over=? opens=@t]
+  |=  [r=reg day=(unit @tas) over=? opens=@t ok=(list ?)]
   ^-  json
   =/  d=@tas  ?~(day %$ u.day)
   %-  pairs:enjs:format
@@ -1371,13 +1545,14 @@
       |-  ^-  (list json)
       ?~  people.r  ~
       =/  c=(unit checkin)  ?~(day ~ (~(get by checkins.i.people.r) d))
-      :_  $(people.r t.people.r, i +(i))
+      :_  $(people.r t.people.r, i +(i), ok ?~(ok ~ t.ok))
       %-  pairs:enjs:format
       :~  ['i' (en-num i)]
           ['first' s+first.i.people.r]
           ['last' s+last.i.people.r]
           ['checked' [%b ?=(^ c)]]
           ['at' ?~(c ~ (en-time at.u.c))]
+          ['signed' b+?~(ok | i.ok)]
       ==
   ==
 ::  +on-day: is this person here that day?
@@ -1464,7 +1639,7 @@
 ::  a tag without knowing the day's rules.
 ::
 ++  en-roster-person
-  |=  [p=person day=@tas i=@ud]
+  |=  [p=person day=@tas i=@ud ok=?]
   ^-  json
   =/  c=(unit checkin)  (~(get by checkins.p) day)
   %-  pairs:enjs:format
@@ -1483,20 +1658,24 @@
       ['checked' [%b ?=(^ c)]]
       ['at' ?~(c ~ (en-time at.u.c))]
       ['by' ?~(c s+'' s+by.u.c)]
+      ::  a signed waiver (+signed-people); the volunteer's screen holds
+      ::  back the wristband without one, the ship does not
+      ['signed' b+ok]
   ==
 ::  +en-roster-people: the party in order, each with its index
 ::
 ++  en-roster-people
-  |=  [people=(list person) day=@tas i=@ud]
+  |=  [people=(list person) day=@tas i=@ud ok=(list ?)]
   ^-  (list json)
   ?~  people  ~
-  [(en-roster-person i.people day i) $(people t.people, i +(i))]
+  :-  (en-roster-person i.people day i ?~(ok | i.ok))
+  $(people t.people, i +(i), ok ?~(ok ~ t.ok))
 ::  +en-roster-row: one party as the check-in app reads it. The email is
 ::  here because a volunteer searches by it; the page never draws it,
 ::  and the rest of the contact stays off the phone.
 ::
 ++  en-roster-row
-  |=  [r=reg day=@tas]
+  |=  [r=reg day=@tas ok=(list ?)]
   ^-  json
   =/  band=(each ~ @t)  (wristband r)
   =/  why=@t  ?:(?=(%| -.band) p.band '')
@@ -1508,7 +1687,7 @@
       ['exempt' b+exempt.r]
       :-  'wristband'
       (pairs:enjs:format ~[['ok' [%b ?=(%& -.band)]] ['why' s+why]])
-      ['people' a+(en-roster-people people.r day 0)]
+      ['people' a+(en-roster-people people.r day 0 ok)]
   ==
 ::  +planned: the day's planned counts. Only a party that will be there
 ::  plans anything: a wait listed or cancelled one plans nothing. The
@@ -1995,15 +2174,19 @@
   %-  pairs:enjs:format
   %+  weld
     ^-  (list [@t json])
-    :~  ['version' (en-num 2)]
+    :~  ['version' (en-num 3)]
         ['regs' a+(turn regs.b en-reg-full)]
         ['settings' settings.b]
         ['copy' copy.b]
         ['counts' counts.b]
     ==
+  %+  weld
+    ^-  (list [@t json])
+    ?~  intents.b  ~
+    ~[['intents' a+(turn u.intents.b en-intent)]]
   ^-  (list [@t json])
-  ?~  intents.b  ~
-  ~[['intents' a+(turn u.intents.b en-intent)]]
+  ?~  sigs.b  ~
+  ~[['sigs' (pairs:enjs:format (turn u.sigs.b |=([k=@ta v=json] [`@t`k v])))]]
 ++  de-regs-full
   |=  [raw=(list json) acc=(list reg)]
   ^-  (each (list reg) @t)
@@ -2041,7 +2224,17 @@
     =/  di  (de-intents-full (ga jon 'intents') ~)
     ?:(?=(%| -.di) [%| p.di] [%& `p.di])
   ?:  ?=(%| -.ins)  [%| p.ins]
-  [%& [%2 p.got (gj jon 'settings') (gj jon 'copy') (gj jon 'counts') p.ins]]
+  ::  the signatures the same way: no key, and /sigs is left alone
+  =/  sj=json  (gj jon 'sigs')
+  =/  sgs=(each (unit (list [@ta json])) @t)
+    ?.  (has-key jon 'sigs')  [%& ~]
+    ?.  ?=([%o *] sj)  [%| 'bundle: sigs is not an object']
+    =/  l=(list [k=@t v=json])  ~(tap by p.sj)
+    ?:  (lien l |=([k=@t v=json] |(!(ok-rid k) !?=([%a *] v))))
+      [%| 'bundle: sigs holds something other than a party\'s records']
+    [%& `(turn l |=([k=@t v=json] [`@ta`k v]))]
+  ?:  ?=(%| -.sgs)  [%| p.sgs]
+  [%& [%3 p.got (gj jon 'settings') (gj jon 'copy') (gj jon 'counts') p.ins p.sgs]]
 ++  de-bundle
   |=  jon=json
   ^-  (unit bundle)
@@ -2056,12 +2249,15 @@
   ^-  (unit bundle)
   =/  n=(unit *)  (mole |.((cue a)))
   ?~  n  ~
-  =/  b2=(unit bundle)  (mole |.(;;(bundle u.n)))
-  ?^  b2  b2
+  =/  b3=(unit bundle)  (mole |.(;;(bundle u.n)))
+  ?^  b3  b3
+  ::  a jam from before the signatures: the same bundle, holding none
+  =/  b2=(unit bundle-2)  (mole |.(;;(bundle-2 u.n)))
+  ?^  b2  `[%3 regs.u.b2 settings.u.b2 copy.u.b2 counts.u.b2 intents.u.b2 ~]
   ::  a jam from before the intentions: the same bundle, holding none
   =/  b1=(unit bundle-1)  (mole |.(;;(bundle-1 u.n)))
   ?~  b1  ~
-  `[%2 regs.u.b1 settings.u.b1 copy.u.b1 counts.u.b1 ~]
+  `[%3 regs.u.b1 settings.u.b1 copy.u.b1 counts.u.b1 ~ ~]
 ::  ==  helpers
 ::
 ::  +ring: append to a JSON array and keep the last max entries
@@ -2394,6 +2590,13 @@
       ['checkin.done.some' s+'{{names}} checked in. Anyone else can use this link when they arrive.']
       ['checkin.nobody' s+'Tick at least one person.']
       ['checkin.slow' s+'That is taking longer than it should. Press the button again, or show this screen to a volunteer at the start.']
+      ::  each name on the check-in page carries its waiver, so the
+      ::  volunteers at the start can send anyone unsigned to the paper
+      ::  table. Signing is offered there, never required.
+      ['checkin.waiver.yes' s+'Waiver signed']
+      ['checkin.waiver.no' s+'Waiver not signed']
+      ['checkin.unsigned' s+'Waiver not signed yet? Sign it now on this phone, or on paper at the waiver table.']
+      ['checkin.sign' s+'Sign the waiver now']
       ['email.confirmation.subject' s+'You are registered for the {{event}}']
       :-  'email.confirmation.body'
       :-  %s
@@ -2537,6 +2740,52 @@
           nl  nl
           'Anyone walking with you is checked in from the same link.'
       ==
+      ::  added to the morning's body by the ship, only for a party with
+      ::  someone still to sign
+      ['email.checkin.sign_line' s+'Still to sign the waiver: {{missing}}. Please sign before you come: {{sign_link}}']
+      ['email.sign.subject' s+'Please sign the Baby Steps Camino waiver before Friday']
+      :-  'email.sign.body'
+      :-  %s
+      %+  rap  3
+      :~
+          '{{first}}, this year every walker signs the waiver for'
+          ' themselves, and a child needs both parents or guardians to'
+          ' sign for them. Still to sign in your party: {{missing}}.'
+          nl  nl
+          'Each of you can sign on a phone here. Forward the link to'
+          ' the others in your party so they can sign too:'
+          nl  nl
+          '{{sign_link}}'
+          nl  nl
+          'It takes a minute. Anyone who has not signed by the start'
+          ' can sign a paper copy at check-in.'
+      ==
+      ::  the signing page, #sign/<rid>/<sign token>
+      ['sign.title' s+'Sign the waiver']
+      ['sign.intro' s+'Every walker signs the waiver for themselves. A child needs both parents or guardians to sign for them.']
+      ['sign.status' s+'Waivers: {{signed}} of {{total}} signed']
+      ['sign.button' s+'Sign the waivers']
+      ['sign.signed' s+'Signed']
+      ['sign.sign' s+'Sign']
+      ['sign.guardians' s+'{{n}} of 2 guardians']
+      ['sign.share' s+'Send this page to the others in your party']
+      ['sign.copied' s+'Link copied']
+      ['sign.pdf' s+'Open the waiver as a PDF']
+      ['sign.for' s+'Signing for {{name}}']
+      ['sign.printed' s+'Printed name']
+      ['sign.minor' s+'Minor\'s name']
+      ['sign.date' s+'Date']
+      ['sign.pad' s+'Sign in the box with your finger or mouse']
+      ['sign.clear' s+'Clear']
+      ['sign.consent' s+'I agree to sign this agreement electronically, and my drawn signature has the same effect as my handwritten one.']
+      ['sign.submit' s+'Sign']
+      ['sign.back' s+'Back']
+      ['sign.who' s+'Who is signing for {{child}}?']
+      ['sign.someone' s+'Someone else']
+      ['sign.already' s+'Signed so far: {{names}}. The other parent or guardian signs next.']
+      ['sign.sole' s+'Only one parent or guardian? Bring the paper waiver to check-in and speak to an organizer.']
+      ['sign.done' s+'Everyone in your party has signed. Thank you.']
+      ['sign.need' s+'Draw your signature, type your name and tick the box.']
   ==
 ::  +with-starter: a stored copy document with the strings a release
 ::  added filled in from the starter.

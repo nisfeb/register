@@ -140,6 +140,9 @@
   function tapBody(q) {
     var b = { rid: q.rid, i: q.i, undo: !!q.undo };
     if (q.first || q.last) { b.first = q.first || ''; b.last = q.last || ''; }
+    // a paper waiver the volunteer took: the ship records it before the
+    // check-in
+    if (q.paper && !q.undo) b.paper = true;
     if (q.n) b.n = q.n;
     return b;
   }
@@ -165,6 +168,7 @@
       if (q.why) { p.why = q.why; return; }
       if (q.undo) { p.checked = false; p.at = null; p.by = ''; }
       else { p.checked = true; p.at = p.at || q.at; p.by = p.by || q.by || ''; }
+      if (q.paper && !q.undo) p.signed = true;
       p.why = '';
     });
     return rows || [];
@@ -259,6 +263,7 @@
   var stopped = false;
   var lastRev = null;
   var asking = null;
+  var paperAsk = null;     // the unsigned person whose paper prompt is open
   // one drain at a time: the fifteen second timer, the beacon and a tap
   // can all ask at once, and two batches in flight would send the same
   // taps twice
@@ -515,7 +520,7 @@
     recent = fresh().filter(function (r) { return !sameTap(r, item); });
     queue = queueAdd(queue, item);
   }
-  function tap(rid, i, undo) {
+  function tap(rid, i, undo, paper) {
     // the person's name goes with the index, so the ship checks in the
     // one this phone showed even if an edit has moved people since
     var row = rows.filter(function (r) { return r.rid === rid; })[0];
@@ -523,7 +528,7 @@
     enqueue({
       rid: rid, i: i, day: day, undo: !!undo, at: new Date().toISOString(), by: 'admin:' + actor,
       first: who ? who.first : '', last: who ? who.last : '',
-      n: row ? (row.people || []).length : 0
+      n: row ? (row.people || []).length : 0, paper: !!paper
     });
     saveQueue();
     render();
@@ -668,23 +673,46 @@
       out += '<div class="person"><div class="name">' + esc(p.first + ' ' + p.last) +
         (p.checked ? ' <span class="tick">&check;</span>' : '') + '</div>';
       var tg = tags(p, day);
+      // a roster from before v22 says nothing about waivers
+      if (p.signed === false) tg = ['No waiver'].concat(tg);
+      else if (p.signed === true) tg = ['Waiver \u2713'].concat(tg);
       if (tg.length) {
         out += '<div class="tags">' + tg.map(function (t) {
-          return '<span class="tag">' + esc(t) + '</span>';
+          return '<span class="tag' + (t === 'No waiver' ? ' bad' : '') + '">' + esc(t) + '</span>';
         }).join('') + '</div>';
       }
       var asked = asking && asking.rid === r.rid && Number(asking.i) === Number(p.i);
-      if (asked) {
+      var paperAsked = paperAsk && paperAsk.rid === r.rid && Number(paperAsk.i) === Number(p.i);
+      var unsigned = p.signed === false && !p.checked;
+      if (paperAsked && p.checked) {
+        // a paper record cannot be taken back, so it is asked first
+        out += '<div class="paper"><p>Record a signed paper waiver for ' + esc(p.first + ' ' + p.last) + '? Keep the paper.</p>' +
+          '<button type="button" class="tap" data-paper="' + esc(r.rid) + ':' + esc(p.i) + '">Paper signed</button>' +
+          '<button type="button" class="btn quiet everyone" data-act="paper-cancel">Cancel</button></div>';
+      } else if (paperAsked) {
+        out += '<div class="paper"><p>No signed waiver. Have them sign on their phone, or hand them a paper one.</p>' +
+          '<button type="button" class="tap" data-paper="' + esc(r.rid) + ':' + esc(p.i) + '">Paper signed, check in</button>' +
+          // signing is not required to check in: the waiver table
+          // takes the paper later, from the button below the tick
+          '<button type="button" class="tap no" data-anyway="' + esc(r.rid) + ':' + esc(p.i) + '">Check in, waiver still to sign</button>' +
+          '<button type="button" class="btn quiet everyone" data-act="paper-cancel">Cancel</button></div>';
+      } else if (asked) {
         out += '<button type="button" class="tap undo" data-undo="' + esc(r.rid) + ':' + esc(p.i) + '">' +
           'Undo this check-in?</button>';
       } else if (p.checked) {
         out += '<button type="button" class="tap on" data-ask="' + esc(r.rid) + ':' + esc(p.i) + '">' +
           esc('Checked in ' + clock(p.at) + (p.by ? ' by ' + String(p.by).replace(/^admin:/, '') : '')) +
           '</button>';
+        // in without a waiver: the paper table records it here. The ship
+        // keeps the check-in's own time and who made it.
+        if (p.signed === false) {
+          out += '<button type="button" class="btn quiet everyone" data-paperask="' + esc(r.rid) + ':' + esc(p.i) + '">Paper signed</button>';
+        }
       } else {
-        out += '<button type="button" class="tap' + (band.ok ? '' : ' no') + '" data-tap="' +
+        var own = unsigned ? { ok: false, why: 'no waiver' } : band;
+        out += '<button type="button" class="tap' + (own.ok ? '' : ' no') + '" data-tap="' +
           esc(r.rid) + ':' + esc(p.i) + '">' +
-          esc(band.ok ? 'Check in' : 'Check in, ' + bandText(band).toLowerCase()) + '</button>';
+          esc(own.ok ? 'Check in' : 'Check in, ' + bandText(own).toLowerCase()) + '</button>';
       }
       if (p.why) out += '<div class="stuck">' + esc(stuckText(p.why)) + '</div>';
       out += '</div>';
@@ -742,13 +770,53 @@
     view.innerHTML = rosterView();
   });
   view.addEventListener('click', function (ev) {
-    var el = ev.target.closest('[data-tap], [data-ask], [data-undo], [data-all], [data-act]');
+    var el = ev.target.closest('[data-tap], [data-ask], [data-undo], [data-all], [data-act], [data-paper], [data-anyway], [data-paperask]');
     if (!el) return;
     var one = el.getAttribute('data-tap');
     if (one) {
       var parts = one.split(':');
-      return act(function () { asking = null; tap(parts[0], Number(parts[1]), false); });
+      var trow = rows.filter(function (r) { return r.rid === parts[0]; })[0];
+      var tp = trow && (trow.people || []).filter(function (x) { return Number(x.i) === Number(parts[1]); })[0];
+      var merged = tp && mergeRoster([trow], fresh(), queue, day)[0].people.filter(function (x) { return Number(x.i) === Number(parts[1]); })[0];
+      if (!merged || merged.signed !== false) {
+        return act(function () { asking = null; paperAsk = null; tap(parts[0], Number(parts[1]), false); });
+      }
+      // no waiver on this phone's roster, which can be a minute old:
+      // read the party again first, and check them in at once if they
+      // signed on their phone in line. Offline, only paper.
+      asking = null;
+      var ask1 = function () { paperAsk = { rid: parts[0], i: Number(parts[1]) }; render(); };
+      if (!navigator.onLine) return ask1();
+      var freeRead = spin(el);
+      return api(API + '/admin/reg/' + encodeURIComponent(parts[0])).then(function (d) {
+        freeRead();
+        var w = (d.waivers || []).filter(function (x) { return Number(x.i) === Number(parts[1]); })[0];
+        var same = w && String(w.first).toLowerCase() === String(tp.first).toLowerCase() &&
+          String(w.last).toLowerCase() === String(tp.last).toLowerCase();
+        if (same && w.signed) {
+          tp.signed = true;
+          return act(function () { paperAsk = null; tap(parts[0], Number(parts[1]), false); });
+        }
+        ask1();
+      }, function () { freeRead(); ask1(); });
     }
+    var pap = el.getAttribute('data-paper');
+    if (pap) {
+      var pp = pap.split(':');
+      return act(function () { asking = null; paperAsk = null; tap(pp[0], Number(pp[1]), false, true); });
+    }
+    var pask = el.getAttribute('data-paperask');
+    if (pask) {
+      asking = null;
+      paperAsk = { rid: pask.split(':')[0], i: Number(pask.split(':')[1]) };
+      return render();
+    }
+    var any = el.getAttribute('data-anyway');
+    if (any) {
+      var ap = any.split(':');
+      return act(function () { asking = null; paperAsk = null; tap(ap[0], Number(ap[1]), false); });
+    }
+    if (el.getAttribute('data-act') === 'paper-cancel') { paperAsk = null; return render(); }
     var ask = el.getAttribute('data-ask');
     if (ask) {
       var a = ask.split(':');
@@ -768,8 +836,11 @@
         var row = rows.filter(function (r) { return r.rid === all; })[0];
         if (!row) return;
         asking = null;
-        (row.people || []).forEach(function (p) {
-          if (!p.checked) {
+        var mine = mergeRoster([row], fresh(), queue, day)[0];
+        (row.people || []).forEach(function (p, k) {
+          // somebody with no waiver is tapped on their own, for paper
+          var mp = (mine.people || [])[k] || p;
+          if (!p.checked && mp.signed !== false) {
             enqueue({
               rid: all, i: p.i, day: day, undo: false,
               at: new Date().toISOString(), by: 'admin:' + actor,
