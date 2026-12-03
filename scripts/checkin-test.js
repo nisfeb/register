@@ -399,6 +399,14 @@ ok('a payment paints complete with the method, the amount and the gift',
 const papered = back.patchReg(paid, { op: 'waiver-paper' }, 'admin:Sarah', AT);
 ok('a paper waiver is completed and leaves the status alone',
   papered.waiver.status === 'completed' && papered.waiver.method === 'paper' && papered.status === 'complete');
+(function () {
+  const two = Object.assign({}, paid, { waivers: [{ i: 0, signed: false }, { i: 1, signed: true }] });
+  ok('the whole-party paper mark paints everyone signed while it saves',
+    back.patchReg(two, { op: 'waiver-paper' }, 'admin:Sarah', AT).waivers.every((w) => w.signed) && two.waivers[0].signed === false);
+  ok('it settles on the paper method, not on a box the registrant ticked before',
+    back.settled({ waiver: { method: 'adopt', status: 'completed' } }, { op: 'waiver-paper' }) === false &&
+    back.settled({ waiver: { method: 'paper', status: 'completed' } }, { op: 'waiver-paper' }) === true);
+})();
 const refunded = back.patchReg(papered, { op: 'refund', note: 'x' }, 'admin:Sarah', AT);
 ok('a refund marks the payment and keeps its method', refunded.payment.refunded === true && refunded.payment.method === 'check');
 const cancelled = back.patchReg(refunded, { op: 'cancel', note: '' }, 'admin:Sarah', AT);
@@ -709,6 +717,29 @@ ok('pdfText strips unsupported diacritics and replaces non-WinAnsi',
     [{ first: 'Ana', last: 'Silva', child: false, role: 'paper', mark: '' }]
   );
   ok('paper records are not stamped onto waiver pages', paperOnly.length === 0);
+})();
+
+// ---- the party page: who signed what, per person ----
+(function () {
+  const W = (first, last, child) => ({ first, last, child: !!child });
+  const S = (first, last, child, role, signer) => ({ first, last, child: !!child, role, signer });
+  const roles = (out) => out.map((xs) => xs.map((x) => x.role + ':' + x.signer).join(','));
+  let out = back.whoSigned([W('Ana', 'Silva')], [S('ana', 'Silva ', false, 'self', 'Ana Silva')]);
+  ok('an adult who signed online shows that record, case and spaces aside', roles(out)[0] === 'self:Ana Silva');
+  out = back.whoSigned([W('Ana', 'Silva')], [S('Ana', 'Silva', false, 'paper', 'Ana Silva')]);
+  ok('an adult on paper shows the paper record', roles(out)[0] === 'paper:Ana Silva');
+  out = back.whoSigned([W('Cy', 'Silva', true)], [S('Cy', 'Silva', true, 'guardian', 'Ana Silva')]);
+  ok('a child with one guardian shows that one', roles(out)[0] === 'guardian:Ana Silva');
+  out = back.whoSigned([W('Cy', 'Silva', true)], [S('Cy', 'Silva', true, 'guardian', 'Ana Silva'),
+    S('Cy', 'Silva', true, 'guardian', 'ana silva'), S('Cy', 'Silva', true, 'guardian', 'Bo Silva')]);
+  ok('a child shows two guardians who differ, not the same one twice', roles(out)[0] === 'guardian:Ana Silva,guardian:Bo Silva');
+  out = back.whoSigned([W('Bo', 'Silva'), W('Bo', 'Silva', true)],
+    [S('Bo', 'Silva', true, 'guardian', 'Ana Silva'), S('Bo', 'Silva', false, 'self', 'Bo Silva')]);
+  ok('a father and son of one name each show their own', roles(out)[0] === 'self:Bo Silva' && roles(out)[1] === 'guardian:Ana Silva');
+  out = back.whoSigned([W('Bo', 'Silva'), W('Bo', 'Silva')], [S('Bo', 'Silva', false, 'self', 'Bo Silva'), S('Bo', 'Silva', false, 'paper', 'Bo Silva')]);
+  ok('two adults of one name take a record each', roles(out)[0] === 'self:Bo Silva' && roles(out)[1] === 'paper:Bo Silva');
+  out = back.whoSigned([W('Ana', 'Silva'), W('Cy', 'Silva', true)], []);
+  ok('with no records nobody shows one (a whole-party paper mark is the card\'s to say)', out.length === 2 && !out[0].length && !out[1].length);
 })();
 
 console.log('ALL OK (' + n + ' checks)');

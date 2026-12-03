@@ -112,6 +112,8 @@
       what = body.clear ? 'fee put back to the computed one' : 'fee set by hand';
     } else if (op === 'waiver-paper') {
       out.waiver = Object.assign({}, out.waiver, { method: 'paper', status: 'completed', at: at });
+      // the ship counts the mark as everyone's signature
+      (out.waivers || []).forEach(function (w) { w.signed = true; });
       what = 'waiver signed on paper';
     } else if (op === 'paper') {
       var pw = (out.waivers || [])[body.i];
@@ -167,7 +169,7 @@
     if (op === 'promote') return r.status === 'waiver';
     if (op === 'assist') return r.status === (body.approve && !body.lower ? 'complete' : 'payment');
     if (op === 'pay') return (r.payment || {}).method === body.method;
-    if (op === 'waiver-paper') return (r.waiver || {}).status === 'completed';
+    if (op === 'waiver-paper') return (r.waiver || {}).method === 'paper';
     if (op === 'refund') return !!(r.payment || {}).refunded;
     if (op === 'paper') return !!((r.waivers || [])[body.i] || {}).signed;
     if (op === 'exempt') return !!r.exempt === !!body.on;
@@ -434,7 +436,34 @@
     return out;
   }
 
+  // each person's own records, for the party page. A person takes what
+  // their signature needs, an adult one record and a child a paper one
+  // or two guardians who differ, claimed in party order so two people
+  // of one name do not both show the first one's
+  function whoSigned(waivers, sigs) {
+    var used = [];
+    var low = function (s) { return String(s || '').trim().toLowerCase(); };
+    return (waivers || []).map(function (w) {
+      var mine = [];
+      (sigs || []).forEach(function (x, k) {
+        if (used[k] || !!x.child !== !!w.child || low(x.first) !== low(w.first) || low(x.last) !== low(w.last)) return;
+        mine.push(k);
+      });
+      var paper = mine.filter(function (k) { return sigs[k].role === 'paper'; });
+      var picked = mine.slice(0, 1);
+      if (w.child && paper.length) picked = paper.slice(0, 1);
+      else if (w.child) {
+        var g = mine.filter(function (k) { return sigs[k].role === 'guardian'; });
+        var two = g.filter(function (k) { return low(sigs[k].signer) !== low(sigs[g[0]].signer); })[0];
+        picked = g.slice(0, 1).concat(two === undefined ? [] : [two]);
+      }
+      picked.forEach(function (k) { used[k] = true; });
+      return picked.map(function (k) { return sigs[k]; });
+    });
+  }
+
   var pure = {
+    whoSigned: whoSigned,
     settleIntents: settleIntents,
     intentMatches: intentMatches, tagCounts: tagCounts, withTag: withTag, withoutTag: withoutTag,
     setPath: setPath, getPath: getPath,
@@ -955,49 +984,67 @@
     }
     return out + '</div>';
   }
-  function waiverCard(r) {
-    var w = r.waiver || {};
-    // `envelope` holds the fingerprint of the exact wording adopted;
-    // it is only worth showing when there is one
-    var out = '<div class="card"><h3>Waiver</h3><dl class="kv">' +
-      '<dt>Method</dt><dd>' + esc(w.method) + '</dd>' +
-      '<dt>Status</dt><dd>' + esc(w.status) + '</dd>' +
-      (w.envelope ? '<dt>Wording signed</dt><dd class="hash">' + esc(w.envelope) + '</dd>' : '') +
-      '<dt>Signed at</dt><dd>' + esc(when(w.at)) + '</dd></dl><div class="actions">';
-    if (r.status !== 'draft' && r.status !== 'cancelled') {
-      out += '<button type="button" class="btn small" data-act="waiver-paper">They signed on paper</button>';
-    }
-    return out + '</div></div>';
+  // what one record says: who signed, how, and when
+  function sigLine(x) {
+    var who = String(x.by || '').replace(/^admin:/, '');
+    if (x.role === 'paper') return 'Paper form, recorded ' + when(x.at) + (who ? ' by ' + who : '');
+    if (x.role === 'guardian') return x.signer + ' signed online as parent or guardian, ' + when(x.at);
+    return 'Signed online as ' + x.signer + ', ' + when(x.at);
   }
-  // every person's own waiver (v22): who has signed, every record the
-  // ship holds, and the signed PDF built here from them
+  // every waiver fact about the party in one card: each person's state
+  // as the ship counts it, with who signed what beside it, then the
+  // party-level mark from before v22, the raw records, and the actions
   function waiversCard(r) {
-    if (!r.waivers) return '';
     var live = r.status !== 'draft' && r.status !== 'cancelled';
-    var out = '<div class="card"><h3>Waivers</h3><table><tbody>';
-    r.waivers.forEach(function (w) {
+    var ws = r.waivers || [], sigs = r.sigs || [], pw = r.waiver || {};
+    var mine = whoSigned(ws, sigs);
+    var partyPaper = pw.method === 'paper';
+    var marked = (r.history || []).filter(function (h) { return h.what === 'waiver signed on paper'; }).pop();
+    var markLine = 'Whole party marked signed on paper, ' + when(pw.at) +
+      (marked && marked.by ? ' by ' + String(marked.by).replace(/^admin:/, '') : '');
+    var n = ws.filter(function (w) { return w.signed; }).length;
+    var out = '<div class="card"><h3>Waivers</h3><p class="muted">' + esc(n) + ' of ' + esc(ws.length) + ' signed</p><table><tbody>';
+    ws.forEach(function (w, k) {
+      // the state is the ship's; the lines only say who and when
       var state = w.signed ? 'signed' : (w.child && w.guardians.length ? w.guardians.length + ' of 2 guardians' : 'not signed');
+      var lines = mine[k].map(sigLine);
+      if (w.signed && !lines.length) lines.push(partyPaper ? 'From the whole-party paper mark below' : (r.pending ? 'saving' : ''));
       out += '<tr><td>' + esc(w.first + ' ' + w.last) + (w.child ? ' <span class="tag">child</span>' : '') + '</td>' +
-        '<td class="' + (w.signed ? 'good' : 'bad') + '">' + esc(state) + '</td><td>' +
+        '<td><span class="' + (w.signed ? 'good' : 'bad') + '">' + esc(state) + '</span>' +
+        lines.filter(Boolean).map(function (l) { return '<div class="help">' + esc(l) + '</div>'; }).join('') + '</td><td>' +
         (!w.signed && live ? '<button type="button" class="btn small quiet" data-act="paper" data-i="' + w.i + '">Paper signed</button>' : '') +
         '</td></tr>';
     });
     out += '</tbody></table>';
-    var sigs = r.sigs || [];
-    if (sigs.length) {
+    // the registrant's one tick for the whole party, from before v22
+    if (partyPaper) {
+      out += '<p class="help">' + esc(markLine) + '. The ship counts this as everyone\'s signature.</p>';
+    } else if (pw.status === 'completed') {
+      out += '<p class="help">At registration, ' + esc(when(pw.at)) + ', the registrant ticked the waiver box for the party. ' +
+        'That is not anyone\'s signature.</p>';
+    } else if (r.status === 'waiver') {
+      out += '<p class="help">The registrant has not ticked the waiver box yet, so the registration waits at the waiver step.</p>';
+    }
+    if (sigs.length || pw.envelope) {
       out += '<details><summary>' + sigs.length + (sigs.length === 1 ? ' record' : ' records') + '</summary><table><thead><tr>' +
         '<th>For</th><th>Role</th><th>Signer</th><th>At</th><th>By</th><th>From</th></tr></thead><tbody>' +
         sigs.map(function (x) {
           return '<tr><td>' + esc(x.first + ' ' + x.last) + '</td><td>' + esc(x.role) + '</td><td>' + esc(x.signer) +
             '</td><td>' + esc(when(x.at)) + '</td><td>' + esc(String(x.by || '').replace(/^admin:/, '')) + '</td><td>' + esc(x.ip) + '</td></tr>';
-        }).join('') + '</tbody></table></details>';
+        }).join('') + '</tbody></table>' +
+        (pw.envelope ? '<p class="help">Registration box wording fingerprint: <span class="hash">' + esc(pw.envelope) + '</span></p>' : '') +
+        '</details>';
     }
-    var owed = r.status === 'complete' && r.waivers.some(function (w) { return !w.signed; });
-    if (sigs.length || owed) {
-      out += '<div class="actions">' +
-        (sigs.length ? '<button type="button" class="btn small" data-act="sign-pdf">View signed waivers (PDF)</button>' : '') +
-        (owed ? '<button type="button" class="btn small quiet" data-act="sign-resend">Send the signing link again</button>' : '') +
-        '</div>';
+    var owed = r.status === 'complete' && ws.some(function (w) { return !w.signed; });
+    out += '<div class="actions">' +
+      (sigs.length ? '<button type="button" class="btn small" data-act="sign-pdf">View signed waivers (PDF)</button>' : '') +
+      (owed ? '<button type="button" class="btn small quiet" data-act="sign-resend">Send the signing link again</button>' : '') +
+      (live && !partyPaper ? '<button type="button" class="btn small quiet" data-act="waiver-paper">Whole party signed on paper</button>' : '') +
+      '</div>';
+    if (live && !partyPaper) {
+      out += '<p class="help">' + (r.status === 'waiver' ? 'Whole party signed on paper moves the registration on to payment and counts as everyone\'s signature. '
+        : 'Whole party signed on paper counts as everyone\'s signature. ') +
+        'For one person\'s paper form, use Paper signed beside their name.</p>';
     }
     return out + '</div>';
   }
@@ -1264,7 +1311,7 @@
       '<dt>Last changed</dt><dd>' + esc(when(r.updated)) + '</dd>' +
       '<dt>Exempt from the caps</dt><dd>' + (r.exempt ? 'yes' : 'no') + '</dd>' +
       (r.prior ? '<dt>Was</dt><dd>' + esc(r.prior) + '</dd>' : '') + '</dl>' + feeByHand(r) + '</div>';
-    out += paymentCard(r) + waiversCard(r) + waiverCard(r) + actionsCard(r) + checkinCard(r) + historyCard(r);
+    out += paymentCard(r) + waiversCard(r) + actionsCard(r) + checkinCard(r) + historyCard(r);
     return out + '</div></div>';
   }
   function addView() {
