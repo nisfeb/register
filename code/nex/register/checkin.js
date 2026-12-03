@@ -173,6 +173,15 @@
     });
     return rows || [];
   }
+  // the parties the volunteers meet: complete ones. A wait listed,
+  // cancelled or unfinished party is not coming, so it stays off the
+  // list (sneagan, 2 Dec). One with somebody already checked in that day
+  // stays, so a tick never vanishes with no way to take it back, and so
+  // does one holding a tap the ship refused, so its "Not checked in" is
+  // read rather than the party simply vanishing.
+  function coming(row) {
+    return row.status === 'complete' || (row.people || []).some(function (p) { return p.checked || p.why; });
+  }
   function matches(row, q) {
     if (!q) return true;
     var hay = [row.rid].concat((row.people || []).map(function (p) {
@@ -229,7 +238,7 @@
 
   var pure = {
     esc: esc, stuckText: stuckText, headerName: headerName, adoptForeign: adoptForeign, tapKey: tapKey, parkDayless: parkDayless, dayFor: dayFor, bandText: bandText, queueAdd: queueAdd, drained: drained, nextBatch: nextBatch, tapBody: tapBody,
-    mergeRoster: mergeRoster, matches: matches, tags: tags, actsFor: actsFor, waiting: waiting,
+    mergeRoster: mergeRoster, coming: coming, matches: matches, tags: tags, actsFor: actsFor, waiting: waiting,
     clock: clock, localDay: localDay, openDay: openDay, mergeCounts: mergeCounts,
     countsToSend: countsToSend, countValue: countValue, syncText: syncText, RETRY: RETRY,
   };
@@ -654,7 +663,7 @@
     if (!rows.length && !navigator.onLine) return '<p class="muted">No roster on this phone yet, and no signal to fetch one.</p>';
     var live = mergeRoster(rows, fresh(), queue, day);
     var q = qEl.value;
-    var list = live.filter(function (r) { return matches(r, q); });
+    var list = live.filter(function (r) { return coming(r) && matches(r, q); });
     var out = '<div class="totals">' + esc(plan.walk || 0) + ' walking today, ' +
       esc(plan.checked || 0) + ' checked in';
     if (day === 'fri') out += ', ' + esc(plan.mass || 0) + ' at Mass';

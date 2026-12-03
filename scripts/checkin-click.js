@@ -71,6 +71,9 @@ async function main() {
     JSON.stringify(back));
   await p.waitForSelector('.party', { timeout: 20000 });
   check('the roster painted parties', (await p.$$('.party')).length > 0);
+  // the production copy holds wait listed, cancelled and unfinished
+  // parties, none checked in: none of them is drawn
+  check('the roster lists only parties that are coming', (await p.$$('.party.no')).length === 0);
 
   // the volunteer's name
   await p.click('#actor');

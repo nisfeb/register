@@ -244,6 +244,22 @@ merged = page.mergeRoster(rows(), justTapped, [], 'fri');
 ok('with nothing queued the fresh tap still paints the tick',
   merged[0].people[0].checked === true && merged[0].people[0].by === 'admin:Pat');
 
+// ---- who the roster lists ----
+ok('a complete party is listed', page.coming(rows()[0]));
+ok('a wait listed party is not', !page.coming(rows()[1]));
+(function () {
+  const r = rows()[1];
+  r.status = 'cancelled';
+  r.people[0].checked = true;
+  ok('a party with somebody checked in stays listed, so the tick can be taken back', page.coming(r));
+})();
+(function () {
+  const r = rows()[1];
+  r.status = 'cancelled';
+  const merged = page.mergeRoster([r], [], [{ rid: r.rid, i: r.people[0].i, day: 'fri', why: 'no such person' }], 'fri');
+  ok('a party holding a refused tap stays listed, so its note is read', page.coming(merged[0]));
+})();
+
 // ---- the search ----
 const list = rows();
 ok('the search matches a last name', page.matches(list[0], 'silva') && !page.matches(list[1], 'silva'));
