@@ -1184,6 +1184,23 @@ def backoffice(live_rid):
     code, d = admin('POST', '/reg/' + ex_rid, {'op': 'reinstate'})
     check('reinstating a live registration is 409', code == 409, code)
 
+    # ---- a party at the waiver step completed by an organizer ----
+    # a party split out of another was paid for there; recording the
+    # payment completes it without marking anybody's waiver
+    code, d = curl('POST', API + '/submit', party('full', 'matrix-split@example.com', [person('Sal', 'Split')]))
+    check('a party waits at the waiver step', code == 200 and d['status'] == 'waiver', (code, d))
+    sp_rid = d['rid']
+    settle()
+    code, d = admin('POST', '/reg/' + sp_rid, {'op': 'pay', 'method': 'other', 'amount': 0, 'note': 'paid with the party it left'})
+    check('the organizer records a payment at the waiver step', code == 200, (code, d))
+    settle()
+    code, d = admin('GET', '/reg/' + sp_rid)
+    check('it is complete, and nobody is marked signed',
+          code == 200 and d['status'] == 'complete' and d['waiver']['method'] == 'none'
+          and not any(w['signed'] for w in d['waivers']), (code, d))
+    admin('POST', '/reg/' + sp_rid, {'op': 'cancel', 'note': 'matrix cleanup'})
+    settle()
+
     # ---- a payment recorded by hand on an assistance party, then refunded ----
     code, d = curl('POST', API + '/submit', party('full', 'matrix-check@example.com',
                                                   [person('Cal', 'Check')], assistance=True))

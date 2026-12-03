@@ -1950,7 +1950,10 @@
   ?:  &(=('fee-due' op) !=(%complete status.r))  (send-err eyre-id 409 'not a complete registration')
   ?:  &(=('fee-due' op) !=(%assistance method.payment.r))
     (send-err eyre-id 409 'the fee was not waived, so there is nothing to undo')
-  ?:  &(=('pay' op) !?=(?(%payment %assistance) status.r))
+  ::  the waiver step too: its box is nobody's signature (each walker
+  ::  signs their own), and a party split out of another was paid for
+  ::  there, so an organizer completes it by recording the payment
+  ?:  &(=('pay' op) !?=(?(%waiver %payment %assistance) status.r))
     (send-err eyre-id 409 'not awaiting payment')
   ?:  &(=('pay' op) !?=(?(%check %cash %other) meth))
     (send-err eyre-id 400 'method: check, cash or other')
@@ -2122,7 +2125,7 @@
   ;<  now=@da  bind:m  get-time:io
   ;<  cur=(unit reg:reg)  bind:m  (find-reg 0 rid)
   ?~  cur  (refuse 'pay' 'no such registration')
-  ?.  ?=(?(%payment %assistance) status.u.cur)  (refuse 'pay' 'not awaiting payment')
+  ?.  ?=(?(%waiver %payment %assistance) status.u.cur)  (refuse 'pay' 'not awaiting payment')
   =/  paid=payment:reg
     :*  `@tas`meth
         (fall (gn:reg jon 'amount') 0)
