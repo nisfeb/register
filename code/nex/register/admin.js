@@ -1244,18 +1244,26 @@
     if (r.status !== 'draft' && r.status !== 'cancelled') {
       out += '<label>Cancellation note<input type="text" id="cancel-note"></label>';
     }
-    // only the templates that would be TRUE of this registration. The
-    // ship refuses the others too; this is so nobody has to know the
-    // rule. "A spot opened for you" went to a wait-listed pilgrim three
-    // times because the list offered it.
+    return out + '</div>';
+  }
+  // the name organizers know a template by, here and on the Emails page.
+  // `sign` is the waiver's, and they look for it by that word
+  function tplName(n) { return n === 'sign' ? 'waiver signing' : String(n).replace(/_/g, ' '); }
+  // its own card near the top: inside Actions, under Cancel, sneagan
+  // could not find it (2 Dec). Only the templates that would be TRUE of
+  // this registration. The ship refuses the others too; this is so
+  // nobody has to know the rule. "A spot opened for you" went to a
+  // wait-listed pilgrim three times because the list offered it.
+  function emailCard(r) {
     var tpls = templatesFor(r);
-    out += '<h3>Email</h3><div class="actions">' +
-      '<select id="tpl">' + tpls.map(function (t) { return '<option value="' + t + '">' + esc(t) + '</option>'; }).join('') + '</select>' +
-      '<button type="button" class="btn small" data-act="resend">Send this email again</button></div>';
+    var out = '<div class="card"><h3>Send an email</h3><div class="actions">' +
+      '<select id="tpl">' + tpls.map(function (t) { return '<option value="' + t + '">' + esc(tplName(t)) + '</option>'; }).join('') + '</select>' +
+      '<button type="button" class="btn small" data-act="resend">Send</button></div>' +
+      '<p class="help">It goes to ' + esc((r.contact || {}).email || 'the party\'s email') + ', worded as on the Emails page.</p>';
     var hidden = TEMPLATES.filter(function (t) { return tpls.indexOf(t) < 0; });
     if (hidden.length) {
       out += '<p class="help">Not offered here, because it would not be true of this ' +
-        'registration as it stands: ' + esc(hidden.join(', ')) + '.</p>';
+        'registration as it stands: ' + esc(hidden.map(tplName).join(', ')) + '.</p>';
     }
     return out + '</div>';
   }
@@ -1311,7 +1319,7 @@
       '<dt>Last changed</dt><dd>' + esc(when(r.updated)) + '</dd>' +
       '<dt>Exempt from the caps</dt><dd>' + (r.exempt ? 'yes' : 'no') + '</dd>' +
       (r.prior ? '<dt>Was</dt><dd>' + esc(r.prior) + '</dd>' : '') + '</dl>' + feeByHand(r) + '</div>';
-    out += paymentCard(r) + waiversCard(r) + actionsCard(r) + checkinCard(r) + historyCard(r);
+    out += emailCard(r) + paymentCard(r) + waiversCard(r) + actionsCard(r) + checkinCard(r) + historyCard(r);
     return out + '</div></div>';
   }
   function addView() {
@@ -1869,7 +1877,7 @@
     if (!names.length) return out + '<p class="muted">No email templates yet.</p>';
     names.forEach(function (n) {
       var subj = by[n].subject, body = by[n].body;
-      out += '<div class="card mail"><h3>' + esc(String(n).replace(/_/g, ' ')) + '</h3><div class="two">';
+      out += '<div class="card mail"><h3>' + esc(tplName(n)) + '</h3><div class="two">';
       out += '<div>' + (subj ? '<label>Subject<input type="text" data-copy="' + esc(subj) + '" value="' +
         esc(copyDoc[subj]) + '"></label>' : '<p class="help">This email has no subject stored.</p>') + '</div>';
       out += '<div>';
@@ -2377,7 +2385,7 @@
     });
     return chain.then(function () {
       free();
-      say('Saved.', true);
+      say(bodies.some(function (b) { return b.op === 'resend'; }) ? 'Sent.' : 'Saved.', true);
       if (local) setTimeout(reconcile, 1200);
       else later();
     }).catch(function (e) {
