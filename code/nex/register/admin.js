@@ -1550,12 +1550,18 @@
   function dayRows() {
     var rows = (dayDoc && dayDoc.rows) || [];
     return rows.filter(function (r) {
-      if (r.status !== 'complete') return false;
       var people = r.people || [];
       var here = people.filter(function (p) { return p.checked; }).length;
-      // the day's own segments show parties expected today; a family
-      // that walks only Sunday is under "everyone" on Friday
-      if (dayFilters.seg !== 'all' && !expectedToday(r)) return false;
+      // "checked in" is everyone a volunteer let in today, whatever the
+      // party's status or the days it signed up for
+      if (dayFilters.seg === 'in') {
+        if (!here) return false;
+      } else {
+        if (r.status !== 'complete') return false;
+        // the day's own segments show parties expected today; a family
+        // that walks only Sunday is under "everyone" on Friday
+        if (dayFilters.seg !== 'all' && !expectedToday(r)) return false;
+      }
       if (dayFilters.seg === 'missing' && here >= people.length) return false;
       if (dayFilters.seg === 'absent' && here) return false;
       if (dayFilters.seg === 'here' && here < people.length) return false;
@@ -1593,7 +1599,7 @@
       (isToday ? '' : '<label class="check"><input type="checkbox" id="d-force"' + (dayFilters.force ? ' checked' : '') + '><span>It is not ' + esc(label) + ' yet. Send anyway</span></label>') +
       '</div><p class="help" id="mail-said">' + esc(mailSaid(label)) + '</p></div>';
     out += '<div class="bar">';
-    out += '<div><label>Show</label><select id="d-seg">' + [['missing', 'someone missing'], ['absent', 'nobody here yet'], ['here', 'everyone here'], ['all', 'everyone, any day']].map(function (s2) {
+    out += '<div><label>Show</label><select id="d-seg">' + [['missing', 'someone missing'], ['absent', 'nobody here yet'], ['here', 'everyone here'], ['in', 'checked in'], ['all', 'everyone, any day']].map(function (s2) {
       return '<option value="' + s2[0] + '"' + (dayFilters.seg === s2[0] ? ' selected' : '') + '>' + esc(s2[1]) + '</option>';
     }).join('') + '</select></div>';
     out += '<div><label>Search</label><input type="text" id="d-q" placeholder="Name or email" value="' + esc(dayFilters.q) + '"></div>';
@@ -1606,7 +1612,11 @@
       out += '<tr' + (r.pending ? ' class="pending"' : '') + '><td>';
       people.forEach(function (p) {
         out += '<div>' + (p.checked ? '<span class="tick">&#10003;</span> ' : '<span class="notick">&#9675;</span> ') +
-          '<a href="#reg/' + esc(r.rid) + '">' + esc(p.first + ' ' + p.last) + '</a>' +
+          '<a href="#reg/' + esc(r.rid) + '">' + esc(p.first + ' ' + p.last) + '</a> ' +
+          // the same two things the volunteers' cards say. The bus is one
+          // answer for the weekend, so it shows on every day they come
+          (p.signed ? '<span class="badge complete">waiver signed</span> ' : '<span class="badge cancelled">no waiver</span> ') +
+          (p.bus ? '<span class="tag">bus</span>' : '') +
           (p.checked ? '<span class="muted"> ' + esc(byWords(p.by)) + ', ' + esc(clock(p.at)) + '</span>' : '') + '</div>';
       });
       out += '<div class="muted">' + esc(r.email) + '</div></td>';
@@ -1626,6 +1636,7 @@
     if (!list.length) {
       out += '<p class="muted">' + (!complete.length ? 'No complete registrations yet.' :
         dayFilters.q ? 'Nobody matches.' :
+        dayFilters.seg === 'in' ? 'Nobody checked in ' + esc(label) + ' yet.' :
         dayFilters.seg === 'missing' || dayFilters.seg === 'absent' ? 'Everyone expected ' + esc(label) + ' is here.' :
         'Nobody yet.') + '</p>';
     }
