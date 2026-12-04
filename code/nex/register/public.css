@@ -205,6 +205,12 @@ body.editing .btn, body.editing .check, body.editing a.btn, body.editing .remove
 .sign-row:last-child { border-bottom: 0; }
 .sign-row .note { color: var(--muted); font-size: .85rem; }
 .sign-row .ok { font-family: var(--meta); font-weight: 600; }
+.flags { display: inline-flex; flex-direction: column; align-items: flex-end; text-align: right; gap: .1rem; }
+.door { margin: .6rem 0; padding: .6rem .9rem; background: var(--accent-soft); border-left: 4px solid var(--accent); font: 600 1rem/1.5 var(--meta); }
+.flags > span { white-space: nowrap; }
+.check .flags { display: flex; align-items: flex-start; text-align: left; margin-top: .1rem; }
+.flags .bus { font-family: var(--meta); font-weight: 600; }
+.flags .nobus { color: var(--muted); }
 .waiver-pages img { display: block; width: 100%; height: auto; border: 1px solid var(--line); margin: 0 0 .6rem; background: #fff; }
 .waiver-pages .page2 { position: relative; }
 .waiver-pages .stamp { position: absolute; inset: 0; width: 100%; height: 100%; }

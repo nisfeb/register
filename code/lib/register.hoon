@@ -1556,6 +1556,9 @@
           ['checked' [%b ?=(^ c)]]
           ['at' ?~(c ~ (en-time at.u.c))]
           ['signed' b+?~(ok | i.ok)]
+          ::  the one weekend answer, so the gate letting people onto
+          ::  the motorcoach reads it from the pilgrim's own screen
+          ['bus' b+bus.i.people.r]
       ==
   ==
 ::  +on-day: is this person here that day?
@@ -2600,6 +2603,14 @@
       ['checkin.waiver.no' s+'Waiver not signed']
       ['checkin.unsigned' s+'Waiver not signed yet? Sign it now on this phone, or on paper at the waiver table.']
       ['checkin.sign' s+'Sign the waiver now']
+      ::  the day in the page's title, so a screenshot from another day
+      ::  does not pass at the gate, and each name's bus seat
+      ['checkin.title.day' s+'Check in for {{day}}']
+      ['checkin.done.title' s+'Checked in for {{day}}']
+      ['checkin.bus.yes' s+'Bus seat']
+      ['checkin.bus.no' s+'No bus seat']
+      ::  the gate lets people in from this screen
+      ['checkin.door' s+'Present this check-in screen at the door.']
       ['email.confirmation.subject' s+'You are registered for the {{event}}']
       :-  'email.confirmation.body'
       :-  %s

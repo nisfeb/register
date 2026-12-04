@@ -262,7 +262,7 @@
     'next.draft.title', 'next.draft.body',
     'manage.closed', 'manage.pay_more', 'manage.cancel.confirm', 'stub.banner',
     'checkin.early', 'checkin.over', 'checkin.gone', 'checkin.solo.body', 'checkin.solo.button',
-    'checkin.done', 'checkin.nobody', 'checkin.slow', 'spirit.error',
+    'checkin.done', 'checkin.nobody', 'checkin.slow', 'spirit.error', 'checkin.title', 'checkin.done.title',
     'checkin.waiver.yes', 'checkin.waiver.no', 'checkin.unsigned', 'checkin.sign',
     'sign.title', 'sign.intro', 'sign.status', 'sign.button', 'sign.signed', 'sign.sign', 'sign.guardians',
     'sign.share', 'sign.copied', 'sign.pdf', 'sign.for', 'sign.printed', 'sign.minor', 'sign.date', 'sign.pad',
@@ -864,8 +864,14 @@
     return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getDay()];
   }
   function checkinPage(c) {
-    var out = '<h1>' + tx('checkin.title') + '</h1><div id="error"></div>';
     var people = c.people || [];
+    // on the day the title names it, so the gate can tell today's
+    // screen from a screenshot of another day's
+    var dayWord = { fri: 'Friday', sat: 'Saturday', sun: 'Sunday' }[c.day] || '';
+    var allIn = people.length && people.every(function (p) { return p.checked; });
+    var title = c.status !== 'complete' || c.over || !dayWord ? tx('checkin.title')
+      : tx(allIn ? 'checkin.done.title' : 'checkin.title.day', { day: dayWord });
+    var out = '<h1>' + title + '</h1><div id="error"></div>';
     if (c.status !== 'complete') return out + '<div class="card soft"><p>' + tx('checkin.gone') + '</p></div>';
     if (c.over) return out + '<div class="card soft"><p>' + tx('checkin.over') + '</p></div>';
     if (!c.day) {
@@ -880,16 +886,22 @@
     var unsigned = people.some(function (p) { return p.signed === false; });
     var offer = unsigned ? '<p class="help">' + tx('checkin.unsigned') + '</p><p class="actions"><a class="btn quiet" href="#sign/' +
       esc(rid) + '/' + esc(token) + '">' + tx('checkin.sign') + '</a></p>' : '';
+    // each name's waiver and bus seat, for the volunteers at the start
     function waiverOf(p) {
-      if (p.signed === true) return '<span class="ok">' + tx('checkin.waiver.yes') + '</span>';
-      if (p.signed === false) return '<span class="bad">' + tx('checkin.waiver.no') + '</span>';
-      return '';
+      var w = p.signed === true ? '<span class="ok">' + tx('checkin.waiver.yes') + '</span>'
+        : p.signed === false ? '<span class="bad">' + tx('checkin.waiver.no') + '</span>' : '';
+      var b = p.bus === true ? '<span class="bus">' + tx('checkin.bus.yes') + '</span>'
+        : p.bus === false ? '<span class="nobus">' + tx('checkin.bus.no') + '</span>' : '';
+      return '<span class="flags">' + w + b + '</span>';
     }
     function nameOf(p) {
       return esc(who(p, p.i)) + (p.checked ? ' <span class="note">' + esc(clockWords(p.at)) + '</span>' : '');
     }
+    // whoever is in shows this screen at the door, a family that is only
+    // partly here as much as one that is all here
+    var door = '<p class="door">' + tx('checkin.door') + '</p>';
     if (here.length === people.length) {
-      return out + '<div class="card"><p class="done">' + tx('checkin.done') + '</p><div class="signs">' +
+      return out + '<div class="card"><p class="done">' + tx('checkin.done') + '</p>' + door + '<div class="signs">' +
         people.map(function (p) { return '<div class="sign-row"><span>' + nameOf(p) + '</span>' + waiverOf(p) + '</div>'; }).join('') +
         '</div>' + offer + '</div>';
     }
@@ -904,16 +916,16 @@
         (p.checked ? ' checked disabled' : '') + '><span>' + nameOf(p) + ' ' + waiverOf(p) + '</span></label>';
     });
     if (here.length) {
-      out += '<p class="help">' + tx('checkin.done.some', { names: joinWords(here.map(function (p) { return who(p, p.i); })) }) + '</p>';
+      out += '<p class="help">' + tx('checkin.done.some', { names: joinWords(here.map(function (p) { return who(p, p.i); })) }) + '</p>' + door;
     }
     out += '<p class="actions"><button type="button" class="btn big" data-act="checkin">' + tx('checkin.group.button') + '</button></p>' + offer + '</div>';
     return out;
   }
   function checkinFixture() {
     return { status: 'complete', day: 'fri', over: false, opens: '',
-      people: [{ i: 0, first: 'Ana', last: 'Silva', checked: true, at: status.now, signed: true },
-        { i: 1, first: 'Bo', last: 'Silva', checked: false, at: null, signed: true },
-        { i: 2, first: 'Cy', last: 'Silva', checked: false, at: null, signed: false }] };
+      people: [{ i: 0, first: 'Ana', last: 'Silva', checked: true, at: status.now, signed: true, bus: true },
+        { i: 1, first: 'Bo', last: 'Silva', checked: false, at: null, signed: true, bus: false },
+        { i: 2, first: 'Cy', last: 'Silva', checked: false, at: null, signed: false, bus: true }] };
   }
 
   // ---- every walker signs the waiver ----

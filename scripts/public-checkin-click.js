@@ -2,8 +2,8 @@
 // two made through the API and completed in stub mode, the event's
 // dates moved so that today is Friday, the link showing a box per
 // person, one ticked and sent, the tick locked with the time, the
-// second arriving later on the same link; then a solo party and its
-// one button. Before the day the link names the date.
+// second arriving later on the same link, the title naming the day and
+// each name its bus seat; then a solo party and its one button. Before the day the link names the date.
 //
 // Run: node scripts/public-checkin-click.js
 //
@@ -38,11 +38,19 @@ const party = (mail, people) => ({ track: 'full', contact: { email: mail, phone:
   org: '', why: 'click', assistance: false, together: false, people });
 
 async function complete(mail, people, unsigned) {
-  const d = await j(await post('/submit', party(mail, people)));
-  if (!d.rid) throw new Error('submit failed: ' + JSON.stringify(d));
-  await j(await post('/reg/' + d.rid + '/sign?t=' + d.token, {}));
+  // added by an organizer, so the run works whether or not sign-up is
+  // open; the waiver step and the payment are then taken as a pilgrim
+  // would in stub mode, or recorded by the organizer when live
+  const d = await j(await post('/admin/add', { input: party(mail, people), exempt: false, waiver_paper: false }, true));
+  if (!d.rid) throw new Error('add failed: ' + JSON.stringify(d));
+  await sleep(1500);
+  const st = await j(await fetch(API + '/status'));
+  await j(await post('/reg/' + d.rid + '/sign?t=' + d.token, { agreed: true, text_hash: st.waiver_hash }));
   await sleep(1500);
   await j(await post('/reg/' + d.rid + '/pay?t=' + d.token, {}));
+  await sleep(1500);
+  const r = await j(await fetch(API + '/admin/reg/' + d.rid, { headers: hdr }));
+  if (r.status !== 'complete') await post('/admin/reg/' + d.rid, { op: 'pay', method: 'cash', amount: r.fees, note: 'click test' }, true);
   await sleep(1500);
   // since v22 each walker signs before checking in
   const pdf = Buffer.from(await (await fetch(PAGE + 'waiver.pdf')).arrayBuffer());
@@ -67,7 +75,7 @@ async function main() {
   let two = null, one = null, un = null;
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox'] });
   try {
-    two = await complete('checkin-click+two' + stamp + '@example.com', [person('Ana', 'Silva'), person('Bo', 'Silva')]);
+    two = await complete('checkin-click+two' + stamp + '@example.com', [Object.assign(person('Ana', 'Silva'), { bus: true }), person('Bo', 'Silva')]);
     one = await complete('checkin-click+one' + stamp + '@example.com', [person('Cy', 'Solo')]);
     un = await complete('checkin-click+un' + stamp + '@example.com', [person('Dee', 'Nosign')], true);
 
@@ -90,6 +98,7 @@ async function main() {
     const boxes = await p.$$eval('input[data-here]', (ns) => ns.map((n) => [n.getAttribute('data-here'), n.checked, n.disabled]));
     check('a party of two sees a box per person, none ticked', boxes.length === 2 && boxes.every((b) => !b[1] && !b[2]), JSON.stringify(boxes));
     check('and one button', (await p.$$('[data-act="checkin"]')).length === 1);
+    check('the title names the day', (await p.$eval('#view h1', (n) => n.textContent)) === 'Check in for Friday');
     await p.click('[data-act="checkin"]');
     await sleep(800);
     check('pressing with nobody ticked is refused on the page', /at least one/.test(await p.$eval('#error', (n) => n.textContent)));
@@ -101,6 +110,7 @@ async function main() {
       after[0][0] && after[0][1] && !after[1][0] && !after[1][1], JSON.stringify(after));
     const said = await p.$eval('#view .card', (n) => n.textContent);
     check('the page names who is in and says the link still works', /Ana Silva checked in/.test(said) && /arrive/.test(said), said);
+    check('and tells whoever is in to show the screen at the door', /Present this check-in screen at the door/.test(said), said);
     check('and shows the time beside the name', /\d{1,2}:\d\d(am|pm)/.test(said), said);
     const roster = await j(await fetch(API + '/checkin/roster?day=fri', { headers: hdr }));
     const row = (roster.rows || []).find((r) => r.rid === two.rid);
@@ -110,6 +120,11 @@ async function main() {
     await p.click('[data-act="checkin"]');
     await p.waitForFunction(() => /checked in\. A volunteer/.test(document.querySelector('#view .card').textContent), { timeout: 60000 });
     check('the second arrives later and the page says everyone is in', true);
+    check('the title says they are checked in for the day', (await p.$eval('#view h1', (n) => n.textContent)) === 'Checked in for Friday');
+    check('and tells them to show the screen at the door', /Present this check-in screen at the door/.test(await p.$eval('#view .card', (n) => n.textContent)));
+    const seats = await p.$$eval('#view .sign-row', (ns) => ns.map((n) => n.textContent));
+    check('each name says whether it has a bus seat',
+      seats.length === 2 && /Ana Silva.*Bus seat/.test(seats[0]) && !/No bus/.test(seats[0]) && /Bo Silva.*No bus seat/.test(seats[1]), JSON.stringify(seats));
 
     // ---- solo ----
     await p.goto(PAGE + '#checkin/' + one.rid + '/' + one.token, { waitUntil: 'networkidle2' });
