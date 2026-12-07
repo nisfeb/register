@@ -67,6 +67,7 @@
             color+s+'#b70000'
             image+s+'/grubbery/tiles/icon/register'
             href+s+'/apps/register/'
+            kind+s+'app'
         ==
       =/  link=json
         (pairs:enjs:format ~[['name' s+'register'] ['description' s+'Baby Steps Camino registration']])
